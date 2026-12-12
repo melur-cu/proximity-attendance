@@ -1,0 +1,54 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests (core)
+        run: ./gradlew --no-daemon :core:test
+
+      - name: Build Phase 0 Lab APK
+        run: ./gradlew --no-daemon :phase0-lab:assembleDebug
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Reference modem model
+        run: |
+          pip install numpy scipy
+          cd tools/sim && python test_modem.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase0-lab-apk
+          path: phase0-lab/build/outputs/apk/debug/*.apk
+
+      - name: Publish APK to the "phase0-latest" release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp phase0-lab/build/outputs/apk/debug/phase0-lab-debug.apk phase0-lab.apk
+          gh release view phase0-latest >/dev/null 2>&1 || \
+            gh release create phase0-latest --prerelease --title "Phase 0 Lab (latest build)" \
+              --notes "Debug build of the Phase 0 test app from the latest commit on main. Install on Android 9 or later."
+          gh release upload phase0-latest phase0-lab.apk --clobber
