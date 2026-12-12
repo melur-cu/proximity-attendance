@@ -26,7 +26,7 @@ class StudentActivity : Activity() {
     private lateinit var scanner: Scanner
     private lateinit var listener: UltrasoundListener
 
-    private var tag = 0
+    private var myTag = 0
     private var running = false
     private var startMs = 0L
     private var sequence = 0
@@ -60,7 +60,7 @@ class StudentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        tag = Prefs.deviceTag(this)
+        myTag = Prefs.deviceTag(this)
         advertiser = Advertiser(this)
         scanner = Scanner(this, BeaconFormat.CALL_FILTER) { uuid, rssi, now -> onCall(uuid, rssi, now) }
         listener = UltrasoundListener(
@@ -71,7 +71,7 @@ class StudentActivity : Activity() {
 
         val col = Ui.column(this)
         col.addView(Ui.text(this, 22f, mono = true, bold = true).apply {
-            text = "Tag " + BeaconFormat.hex(tag)
+            text = "Tag " + BeaconFormat.hex(myTag)
         })
         col.addView(Ui.text(this, 13f).apply {
             text = "Write this tag next to the phone model on the test sheet. Keep the app open on screen during the test."
@@ -79,7 +79,7 @@ class StudentActivity : Activity() {
         val row = Ui.row(this)
         startStop = Ui.button(this, "Start") { if (running) stopTest() else startTest() }
         row.addView(startStop, Ui.weighted())
-        row.addView(Ui.button(this, "Share log") { Ui.share(this, "Phase 0 student log " + BeaconFormat.hex(tag), csv()) }, Ui.weighted())
+        row.addView(Ui.button(this, "Share log") { Ui.share(this, "Phase 0 student log " + BeaconFormat.hex(myTag), csv()) }, Ui.weighted())
         col.addView(row)
         status = Ui.text(this, 14f, mono = true)
         col.addView(status)
@@ -165,7 +165,7 @@ class StudentActivity : Activity() {
 
     private fun beacon() = BeaconFormat.encodeBeacon(
         BeaconFormat.Beacon(
-            deviceTag = tag,
+            deviceTag = myTag,
             lastCode = lastCode,
             sequence = sequence,
             flags = if (lastCode != 0) BeaconFormat.FLAG_HEARD_ULTRASOUND else 0,
