@@ -1,88 +1,97 @@
 # Proximity attendance
 
-A serverless classroom attendance system: the teacher's phone sends a Bluetooth call signal and an
-ultrasound code, each student's phone answers with a short-lived Bluetooth beacon, and the teacher's
-phone marks who is in the room. Full requirements, UML and pipelines are in the project's
-requirements doc.
+A serverless classroom attendance system. The teacher's phone sends a Bluetooth call signal
+and an ultrasound code; each student's phone answers with a short-lived Bluetooth beacon that
+only the teacher's phone can recognise; the teacher's phone marks who is in the room and
+confirms each student back over the same signal. Full requirements, UML and pipelines are in
+the project's requirements doc.
 
-This repository is at **Phase 0: feasibility**. Before the real apps are built, the
-**Phase 0 Lab** app tests the two riskiest assumptions on real phones:
+**Status: Phase 1 (core prototype).** Phase 0 feasibility tests passed on the phones tried so far.
 
-1. Phones can play and hear the ultrasound code reliably in a real classroom, and it does not
-   carry through walls.
-2. One teacher phone can hear 150+ student beacons quickly.
+## Get the apps
 
-## Get the app
+Every push to `main` builds the apps on GitHub Actions and attaches them to the
+[**latest** release](../../releases/tag/latest):
 
-Every push to `main` builds the app on GitHub Actions and attaches it to the
-[**phase0-latest** release](../../releases/tag/phase0-latest) as `phase0-lab.apk`.
-Open that page on each Android phone (Android 9 or later), download the APK and install it
-(allow "install unknown apps" for the browser when asked).
+| File | Install on |
+| --- | --- |
+| `attendance-teacher.apk` | The teacher's phone |
+| `attendance-student.apk` | Every student's phone |
 
-## Running a test
+Android 9 or later. Allow "install unknown apps" for your browser when asked. The Phase 0 test
+app stays available on the [phase0-latest](../../releases/tag/phase0-latest) release.
 
-1. Open the app on every phone and tap **Grant permissions**. Turn on Bluetooth and Location.
-2. One phone: **Teacher mode** → **Start session**. Media volume at maximum.
-3. Every other phone: **Student mode** → **Start**. Note each phone's tag and model.
-4. Watch the teacher screen: phones seen, phones carrying a valid ultrasound code, and how long it took.
-5. **Share results** on the teacher phone and **Share log** on a few students when done.
+## How it works in class
 
-The step-by-step test plan, with pass criteria for each test, is in
-[docs/phase0-test-plan.md](docs/phase0-test-plan.md).
+**Once per term, registration (first lecture)**
+
+1. Teacher app: set your name → **+ New course register** → open it → **Register phones**.
+2. Student app: enter college ID and name → **Register with a teacher** → tap the teacher →
+   **Register** → confirm with fingerprint or face.
+3. Teacher: count the students who registered, then **Approve all** (or **One by one** for
+   flagged ones: phone did not hear the classroom sound, or a new phone).
+
+**Every class, attendance**
+
+1. Teacher: open the course → **Start attendance**. Media volume at maximum.
+2. Students get a notification "Attendance started"; tap it (or open the app → **Check in now**)
+   and confirm with fingerprint or face.
+3. The student's screen shows **Marked present** once the teacher's phone confirms it.
+4. Teacher: tap any student to mark by hand with a reason (no phone, phone broken, other).
+   **Headcount** compares the number in the room with the number marked. **End session**
+   records everyone else as absent.
+5. **Share attendance (CSV)** on the course screen exports the register.
+
+## What Phase 1 includes
+
+| Area | Done in Phase 1 |
+| --- | --- |
+| Cryptography | Ascon-AEAD128, Hash256, XOF128, CXOF128 ported from the reference code and checked against all official test vectors; P-256 ECDH and ECDSA |
+| Registration | Signed request from a hardware-backed key, classroom sound as room proof, ECDH beacon secret, approve all / one by one, same phone reused across courses, new phone flagged |
+| Check-in | Call signal + ultrasound, rotating beacon tags (Ascon) that reveal no identity, two-sighting rule, late threshold, signal-strength limit, masked acknowledgement bits |
+| Student phone | Beacon secrets locked by fingerprint or face (60 s after confirming), background notification, boot re-arm, confirmed-attendance history |
+| Teacher phone | Course registers, roster, manual marks with reasons, headcount, CSV export, audit log chained with Ascon-Hash256 and checkable from the app |
+
+Not yet (Phase 2 and later): semesters and migration, leave requests, Google Drive sync and
+recovery, teacher-to-teacher sharing, attestation checks, database encryption (SQLCipher),
+QR fallback, iOS.
 
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
-| `core/` | Pure Kotlin library shared by every app: ultrasound modem, Bluetooth payload formats, code schedule. Unit-tested on the JVM. |
-| `phase0-lab/` | Android test app with Teacher and Student modes. No third-party libraries. |
-| `tools/sim/` | Python reference model of the modem and a stress test (noise, echo, clock drift, roll-off). The Kotlin code must match it. |
-| `docs/` | Test plan. |
-| `.github/workflows/build.yml` | CI: unit tests, APK build, reference-model test, publish the APK. |
+| `core/` | Pure Kotlin, unit-tested on the JVM: Ascon, ultrasound modem, wire formats, key derivations, registration messages, beacon matcher, acknowledgement board. |
+| `android-common/` | Android library shared by all apps: Bluetooth advertiser and scanners, ultrasound player and listener, UI helpers. |
+| `teacher-app/` | Teacher app. |
+| `student-app/` | Student app. |
+| `phase0-lab/` | Phase 0 feasibility test app. |
+| `tools/sim/` | Python reference model of the ultrasound modem. |
+| `docs/` | Phase 0 test plan. |
+
+No third-party libraries are used in the apps: only the Android framework and the Kotlin
+standard library.
 
 ## Building locally
 
-Requirements: JDK 17 and Android Studio (Ladybug or later) or the Android SDK with platform 35.
+JDK 17 and Android Studio (Ladybug or later) or the Android SDK with platform 35.
 
 ```bash
-./gradlew :core:test                 # unit tests
-./gradlew :phase0-lab:assembleDebug  # APK in phase0-lab/build/outputs/apk/debug/
+./gradlew :core:test                                        # unit tests, including Ascon KATs
+./gradlew :teacher-app:assembleDebug :student-app:assembleDebug
 ```
 
-Reference model: `cd tools/sim && pip install numpy scipy && python test_modem.py`
+## Over-the-air formats
 
-## Ultrasound modem (Phase 0)
+Every Bluetooth payload is one 128-bit service UUID in a legacy advertisement.
 
-| Item | Value |
-| --- | --- |
-| Sample rate | 48 kHz (44.1 kHz fallback on the microphone) |
-| Sync tone | 19.5 kHz, 150 ms |
-| Data | 4-FSK at 18.0 / 18.375 / 18.75 / 19.125 kHz, 50 ms per symbol, 2 bits per symbol |
-| Frame | sync + 20 symbols (32-bit code + CRC-8/ATM) + 100 ms gap = 1.25 s |
-| Code rotation | new random code every 5 s on the teacher phone |
-| Decoder | Goertzel filters on 10 ms blocks to find the end of the sync tone, then one filter bank per symbol with a 10 ms guard at each edge |
-
-In simulation the decoder recovers every frame with 200 ppm clock drift, two echoes and high-frequency
-roll-off, with no false frames from noise or speech-band interference.
-
-## Bluetooth payloads (Phase 0)
-
-Both payloads are one 128-bit service UUID in a legacy, non-connectable advertisement.
-
-| Bytes | Teacher call (`a771…`) | Student beacon (`a772…`) |
+| Prefix | Sent by | Layout |
 | --- | --- | --- |
-| 0–1 | magic `A7 71` | magic `A7 72` |
-| 2 | version 1 | version 1 |
-| 3 | flags | flags (bit 0 = heard ultrasound) |
-| 4–7 | session ID | device tag |
-| 8–11 | session start, Unix seconds | last ultrasound code heard |
-| 12–15 | code index | sequence number |
+| `A7 73` | Student | 14-byte beacon tag = Ascon-CXOF128("ATT-BEACON-1", secret ‖ session ‖ code) |
+| `A7 74` | Teacher | teacher tag (4) ‖ session (4) ‖ epoch (1) ‖ page (1) ‖ 32 acknowledgement bits |
+| `A7 75` | Teacher | teacher tag (4) ‖ registration session (4); connectable, GATT service `a7751000-…` |
 
-Phase 0 payloads are deliberately readable so results can be checked by hand. The production apps
-replace the student beacon with an Ascon-based rotating ID that reveals no identity (see the
-Cryptography section of the requirements doc).
+Acknowledgement bit for a student = acknowledged XOR Ascon-CXOF128("ATT-ACK-1", secret ‖ session ‖ epoch),
+so only that student can read it. The student's roster index picks the page (32 students per page).
 
-## Not in Phase 0
-
-Registration, hardware keys, Ascon cryptography, registers, leave requests, Google Drive sync and
-iOS. Those start in Phase 1, once the Phase 0 gate passes.
+Ultrasound: 4-FSK at 18.0–19.125 kHz with a 19.5 kHz sync tone, 32-bit code + CRC-8, new code
+every 5 seconds. Details in `core/src/main/kotlin/att/core/Ultrasound.kt`.
