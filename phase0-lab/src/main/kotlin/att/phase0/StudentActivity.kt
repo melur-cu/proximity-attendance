@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import att.android.*
 import att.core.BeaconFormat
 import att.core.Csv
 import att.core.UltrasoundFrame
@@ -62,7 +63,7 @@ class StudentActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         myTag = Prefs.deviceTag(this)
         advertiser = Advertiser(this)
-        scanner = Scanner(this, BeaconFormat.CALL_FILTER) { uuid, rssi, now -> onCall(uuid, rssi, now) }
+        scanner = Scanner(this, BeaconFormat.CALL_FILTER) { uuid, rssi, now, _ -> onCall(uuid, rssi, now) }
         listener = UltrasoundListener(
             DeviceInfo.supportsUnprocessedMic(this),
             onFrame = { f, now -> main.post { onUltrasound(f, now) } },
@@ -120,10 +121,10 @@ class StudentActivity : Activity() {
     }
 
     private fun startTest() {
-        val problems = Perms.problems(this)
+        val problems = Perms.problems(this, mic = true)
         if (problems.isNotEmpty()) {
             status.text = problems.joinToString("\n")
-            Perms.requestBluetoothOn(this)
+            Perms.request(this, mic = true)
             return
         }
         events.clear()
@@ -223,7 +224,7 @@ class StudentActivity : Activity() {
 
     private fun csv(): String {
         val sb = StringBuilder("# Phase 0 student log\n")
-        DeviceInfo.report(this).lineSequence().filter { it.isNotBlank() }.forEach { sb.append("# ").append(it).append('\n') }
+        phase0Report(this).lineSequence().filter { it.isNotBlank() }.forEach { sb.append("# ").append(it).append('\n') }
         sb.append("# decodes=").append(decodes).append(" first_decode_s=")
             .append(if (firstDecodeMs > 0) String.format("%.2f", (firstDecodeMs - startMs) / 1000.0) else "")
             .append('\n')

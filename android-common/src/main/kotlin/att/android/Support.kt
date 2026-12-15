@@ -1,27 +1,27 @@
-package att.phase0
+package att.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.location.LocationManager
 import android.media.AudioManager
 import android.os.Build
+import android.text.InputType
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.security.SecureRandom
 
-/** Small helpers for building screens in code, so the app needs no extra libraries. */
+/** Small helpers for building screens in code, so the apps need no extra libraries. */
 object Ui {
     fun column(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -39,11 +39,17 @@ object Ui {
     fun text(ctx: Context, size: Float = 15f, mono: Boolean = false, bold: Boolean = false): TextView =
         TextView(ctx).apply {
             textSize = size
-            setTextIsSelectable(true)
             setPadding(0, 8, 0, 8)
             if (mono) typeface = Typeface.MONOSPACE
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
+
+    fun input(ctx: Context, hint: String, value: String = ""): EditText = EditText(ctx).apply {
+        this.hint = hint
+        setText(value)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        isSingleLine = true
+    }
 
     fun screen(activity: Activity, content: LinearLayout) {
         val scroll = ScrollView(activity)
@@ -54,17 +60,45 @@ object Ui {
     fun weighted(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 
-    fun share(activity: Activity, subject: String, csv: String) {
+    fun share(activity: Activity, subject: String, text: String) {
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, subject)
-            .putExtra(Intent.EXTRA_TEXT, csv)
-        activity.startActivity(Intent.createChooser(send, "Share results"))
+            .putExtra(Intent.EXTRA_TEXT, text)
+        activity.startActivity(Intent.createChooser(send, "Share"))
+    }
+
+    /** Asks for one line of text. */
+    fun ask(activity: Activity, title: String, hint: String, value: String = "", onOk: (String) -> Unit) {
+        val field = input(activity, hint, value)
+        AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setView(field)
+            .setPositiveButton("OK") { _, _ -> onOk(field.text.toString().trim()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    fun confirm(activity: Activity, title: String, message: String, ok: String = "OK", onOk: () -> Unit) {
+        AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(ok) { _, _ -> onOk() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    fun choose(activity: Activity, title: String, items: List<String>, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setItems(items.toTypedArray()) { _, i -> onPick(i) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }
 
 object Perms {
-    fun needed(): Array<String> {
+    fun needed(mic: Boolean): Array<String> {
         val p = ArrayList<String>()
         if (Build.VERSION.SDK_INT >= 31) {
             p += Manifest.permission.BLUETOOTH_SCAN
@@ -72,19 +106,20 @@ object Perms {
             p += Manifest.permission.BLUETOOTH_CONNECT
         }
         p += Manifest.permission.ACCESS_FINE_LOCATION
-        p += Manifest.permission.RECORD_AUDIO
+        if (mic) p += Manifest.permission.RECORD_AUDIO
         if (Build.VERSION.SDK_INT >= 33) p += Manifest.permission.POST_NOTIFICATIONS
         return p.toTypedArray()
     }
 
-    fun missing(ctx: Context): List<String> =
-        needed().filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    fun missing(ctx: Context, mic: Boolean): List<String> =
+        needed(mic).filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
-    /** Problems that stop the tests from running, in plain words. Empty when ready. */
-    fun problems(ctx: Context): List<String> {
+    /** Problems that stop the app working, in plain words. Empty when ready. */
+    fun problems(ctx: Context, mic: Boolean): List<String> {
         val out = ArrayList<String>()
-        if (missing(ctx).isNotEmpty()) out += "Some permissions are not granted: " + missing(ctx).joinToString { it.substringAfterLast('.') }
-        val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+        val m = missing(ctx, mic)
+        if (m.isNotEmpty()) out += "Permissions needed: " + m.joinToString { it.substringAfterLast('.') }
+        val adapter = bluetoothAdapter(ctx)
         if (adapter == null) out += "This phone has no Bluetooth."
         else if (!adapter.isEnabled) out += "Bluetooth is off. Turn it on."
         val lm = ctx.getSystemService(LocationManager::class.java)
@@ -92,40 +127,17 @@ object Perms {
         return out
     }
 
-    fun requestBluetoothOn(activity: Activity) {
-        try {
-            activity.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-        } catch (_: SecurityException) {
+    fun request(activity: Activity, mic: Boolean) {
+        val m = missing(activity, mic)
+        if (m.isNotEmpty()) activity.requestPermissions(m.toTypedArray(), 1)
+        val adapter = bluetoothAdapter(activity)
+        if (adapter != null && !adapter.isEnabled) {
+            try {
+                activity.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            } catch (_: SecurityException) {
+            }
         }
     }
-}
-
-object Prefs {
-    private fun p(ctx: Context): SharedPreferences = ctx.getSharedPreferences("phase0", Context.MODE_PRIVATE)
-
-    /** Stable random tag that identifies this test phone in results. Never 0. */
-    fun deviceTag(ctx: Context): Int {
-        val prefs = p(ctx)
-        var tag = prefs.getInt("device_tag", 0)
-        if (tag == 0) {
-            val r = SecureRandom()
-            do { tag = r.nextInt() } while (tag == 0)
-            prefs.edit().putInt("device_tag", tag).apply()
-        }
-        return tag
-    }
-
-    fun wakeLog(ctx: Context): String = p(ctx).getString("wake_log", "") ?: ""
-
-    fun appendWakeLog(ctx: Context, line: String) {
-        val prefs = p(ctx)
-        prefs.edit().putString("wake_log", wakeLog(ctx) + line + "\n").apply()
-    }
-
-    fun clearWakeLog(ctx: Context) = p(ctx).edit().remove("wake_log").remove("last_wake_session").apply()
-
-    fun lastWakeSession(ctx: Context): Int = p(ctx).getInt("last_wake_session", 0)
-    fun setLastWakeSession(ctx: Context, id: Int) = p(ctx).edit().putInt("last_wake_session", id).apply()
 }
 
 object DeviceInfo {
@@ -135,8 +147,7 @@ object DeviceInfo {
         val sb = StringBuilder()
         sb.append("model=").append(model()).append('\n')
         sb.append("android=").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
-        sb.append("device_tag=").append(att.core.BeaconFormat.hex(Prefs.deviceTag(ctx))).append('\n')
-        val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+        val adapter = bluetoothAdapter(ctx)
         if (adapter == null) {
             sb.append("bluetooth=none\n")
         } else {
@@ -159,17 +170,15 @@ object DeviceInfo {
     fun supportsUnprocessedMic(ctx: Context): Boolean =
         ctx.getSystemService(AudioManager::class.java)
             ?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+
+    fun canAdvertise(ctx: Context): Boolean = bluetoothAdapter(ctx)?.isMultipleAdvertisementSupported == true
 }
 
 object Notify {
-    const val CHANNEL = "attendance_test"
-
-    fun ensureChannel(ctx: Context) {
+    fun ensureChannel(ctx: Context, id: String, name: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Attendance test", NotificationManager.IMPORTANCE_HIGH)
-            )
+        if (nm.getNotificationChannel(id) == null) {
+            nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH))
         }
     }
 }

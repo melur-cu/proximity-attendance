@@ -1,0 +1,230 @@
+package att.teacher
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import att.android.Advertiser
+import att.android.Perms
+import att.android.Scanner
+import att.android.Ui
+import att.android.UltrasoundPlayer
+import att.core.AckBoard
+import att.core.BeaconMatcher
+import att.core.CodeSchedule
+import att.core.EcKeys
+import att.core.Wire
+
+/**
+ * Attendance session (CHK-1 to CHK-13): sends the call signal and ultrasound code, recognises
+ * student beacons, marks present or late, and acknowledges each student in the call signal.
+ */
+class AttendanceActivity : Activity() {
+
+    private class Seen(val firstSeen: Long) {
+        var count = 0
+        var bestRssi = -200
+        var marked = false
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var db: Db
+    private lateinit var course: Course
+    private var courseId = 0L
+    private var sessionId = 0L
+    private var sessionTag = 0
+    private var startedAt = 0L
+    private var running = false
+
+    private val schedule = CodeSchedule(CODE_PERIOD_MS)
+    private val player = UltrasoundPlayer(schedule)
+    private lateinit var call: Advertiser
+    private lateinit var scanner: Scanner
+    private lateinit var matcher: BeaconMatcher
+    private lateinit var board: AckBoard
+
+    private val lock = Any()
+    private val seen = HashMap<Int, Seen>()
+    private var unknownBeacons = 0
+    private var roster: List<RosterEntry> = emptyList()
+    private var marks: Map<Long, String> = emptyMap()
+
+    private lateinit var header: TextView
+    private lateinit var list: LinearLayout
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val now = System.currentTimeMillis()
+            val idx = schedule.indexAt(now)
+            matcher.addCode(schedule.codeAt(now))
+            val epoch = idx and 0xFF
+            val page = board.nextPage(now)
+            call.update(Wire.call(Wire.Call(Teacher.tag(this@AttendanceActivity), sessionTag, epoch, page, board.bits(page, epoch))))
+            main.postDelayed(this, PAGE_MS)
+        }
+    }
+
+    private val uiTick = object : Runnable {
+        override fun run() {
+            refresh()
+            if (running) main.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        db = Db(this)
+        courseId = intent.getLongExtra(CourseActivity.EXTRA_COURSE, 0)
+        course = db.course(courseId) ?: return finish()
+        call = Advertiser(this)
+        scanner = Scanner(this, Wire.BEACON_PREFIX) { uuid, rssi, now, _ -> onBeacon(uuid, rssi, now) }
+
+        val col = Ui.column(this)
+        col.addView(Ui.text(this, 20f, bold = true).apply { text = course.name })
+        header = Ui.text(this, 14f)
+        col.addView(header)
+        val row = Ui.row(this)
+        row.addView(Ui.button(this, "End session") { end() }, Ui.weighted())
+        row.addView(Ui.button(this, "Headcount") { headcount() }, Ui.weighted())
+        col.addView(row)
+        col.addView(Ui.text(this, 12f).apply { text = "Tap a student to mark by hand." })
+        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
+        col.addView(list)
+        Ui.screen(this, col)
+        start()
+    }
+
+    override fun onDestroy() {
+        if (running) end(confirm = false)
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    override fun onBackPressed() {
+        if (running) end() else super.onBackPressed()
+    }
+
+    private fun start() {
+        val problems = Perms.problems(this, mic = false)
+        if (problems.isNotEmpty()) {
+            header.text = problems.joinToString("\n")
+            Perms.request(this, mic = false)
+            return
+        }
+        roster = db.roster(courseId)
+        val secrets = roster.filter { it.secret != null }.associate { it.student.id.toInt() to it.secret!! }
+        sessionTag = EcKeys.randomInt()
+        startedAt = System.currentTimeMillis()
+        sessionId = db.startSession(courseId, sessionTag, startedAt)
+        matcher = BeaconMatcher(sessionTag, secrets)
+        board = AckBoard(sessionTag, secrets)
+        schedule.start(startedAt)
+        matcher.addCode(schedule.codeAt(startedAt))
+        running = true
+        player.start()
+        call.start(Wire.call(Wire.Call(Teacher.tag(this), sessionTag, 0, 0, board.bits(0, 0))))
+        scanner.start()
+        main.post(tick)
+        main.post(uiTick)
+    }
+
+    private fun onBeacon(uuid: java.util.UUID, rssi: Int, now: Long) {
+        val tag = Wire.beaconTag(uuid) ?: return
+        val index = matcher.match(tag)
+        synchronized(lock) {
+            if (index == null) {
+                unknownBeacons++
+                return
+            }
+            if (rssi < course.rssiLimit) return
+            val s = seen.getOrPut(index) { Seen(now) }
+            s.count++
+            s.bestRssi = maxOf(s.bestRssi, rssi)
+            // Two sightings at least half a second apart (CHK-9, kept short for Phase 1).
+            if (!s.marked && s.count >= 2 && now - s.firstSeen >= 500) {
+                s.marked = true
+                val late = now - startedAt > course.lateAfterMin * 60_000L
+                db.markDetected(sessionId, index.toLong(), if (late) "late" else "present", s.firstSeen, s.bestRssi)
+                board.acknowledge(index, now)
+            }
+        }
+    }
+
+    private fun refresh() {
+        marks = db.attendance(sessionId)
+        val present = marks.values.count { it == "present" }
+        val late = marks.values.count { it == "late" }
+        val noPhone = roster.count { it.secret == null }
+        val elapsed = (System.currentTimeMillis() - startedAt) / 1000
+        header.text = (if (running) "Running ${elapsed / 60}:${String.format("%02d", elapsed % 60)}" else "Ended") +
+            "\nPresent $present · Late $late · Not yet ${roster.size - present - late} of ${roster.size}" +
+            (if (noPhone > 0) "\n$noPhone have no approved phone: mark them by hand" else "") +
+            "\nCall signal: ${call.status} · Sound: ${player.error ?: "playing"} · Unknown beacons: $unknownBeacons"
+        list.removeAllViews()
+        val order = roster.sortedWith(compareBy({ marks[it.student.id] != null }, { it.student.name }))
+        for (e in order) {
+            val mark = marks[e.student.id]
+            val prefix = when (mark) {
+                "present" -> "✓ "
+                "late" -> "◔ late  "
+                "absent" -> "✗ absent  "
+                else -> "·  "
+            }
+            val label = prefix + e.student.name + (if (e.secret == null) "  (no phone)" else "")
+            list.addView(Ui.button(this, label) { manual(e) })
+        }
+    }
+
+    private fun manual(e: RosterEntry) {
+        val statuses = listOf("present", "late", "absent")
+        Ui.choose(this, e.student.name, listOf("Present", "Late", "Absent")) { s ->
+            val reasons = listOf("No smartphone", "Phone broken or out of battery", "Check-in failed", "Other")
+            Ui.choose(this, "Reason", reasons) { r ->
+                db.markManual(sessionId, e.student.id, statuses[s], reasons[r])
+                if (s != 2) board.acknowledge(e.student.id.toInt(), System.currentTimeMillis())
+                refresh()
+            }
+        }
+    }
+
+    private fun headcount() {
+        Ui.ask(this, "Headcount", "How many students are in the room?") { n ->
+            val count = n.toIntOrNull() ?: return@ask
+            val marked = marks.values.count { it == "present" || it == "late" }
+            db.audit("headcount", "session=$sessionId counted=$count marked=$marked")
+            val msg = if (count >= marked) "Counted $count, marked $marked." else
+                "Counted $count but $marked are marked present. Someone may be marked without being here."
+            Ui.confirm(this, "Headcount", msg) {}
+        }
+    }
+
+    private fun end(confirm: Boolean = true) {
+        if (!running) return finish()
+        val stop = {
+            running = false
+            scanner.stop()
+            call.stop()
+            player.stop()
+            db.endSession(sessionId, courseId)
+            refresh()
+        }
+        if (confirm) {
+            Ui.confirm(this, "End session?", "Students not marked will be recorded as absent.", "End") {
+                stop()
+                finish()
+            }
+        } else {
+            stop()
+        }
+    }
+
+    companion object {
+        const val CODE_PERIOD_MS = 5000L
+        const val PAGE_MS = 300L
+    }
+}

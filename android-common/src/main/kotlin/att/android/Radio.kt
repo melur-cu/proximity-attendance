@@ -1,4 +1,4 @@
-package att.phase0
+package att.android
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -13,22 +13,21 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.content.Intent
-import android.os.Build
 import android.os.ParcelUuid
-import att.core.BeaconFormat
+import att.core.Wire
 import java.util.UUID
 
-private fun adapterOf(ctx: Context): BluetoothAdapter? =
+fun bluetoothAdapter(ctx: Context): BluetoothAdapter? =
     ctx.getSystemService(BluetoothManager::class.java)?.adapter
 
 /**
- * Broadcasts one 128-bit service UUID as a legacy, non-connectable advertisement.
- * Call [update] to change the UUID without restarting (uses AdvertisingSet, Android 8+).
+ * Broadcasts one 128-bit service UUID as a legacy advertisement. Call [update] to change
+ * the UUID without restarting (AdvertisingSet, Android 8+). [connectable] is used only for
+ * the registration session, where students connect to the teacher's GATT server.
  */
 @SuppressLint("MissingPermission")
-class Advertiser(ctx: Context) {
-    private val adapter = adapterOf(ctx)
+class Advertiser(ctx: Context, private val connectable: Boolean = false) {
+    private val adapter = bluetoothAdapter(ctx)
     private var set: AdvertisingSet? = null
     private var pending: UUID? = null
     private var started = false
@@ -40,18 +39,16 @@ class Advertiser(ctx: Context) {
         override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
             if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
                 set = advertisingSet
-                this@Advertiser.status = "advertising, tx power $txPower dBm"
+                this@Advertiser.status = "on"
                 pending?.let { advertisingSet?.setAdvertisingData(data(it)) }
                 pending = null
             } else {
-                this@Advertiser.status = "failed to start: " + reason(status)
+                this@Advertiser.status = "failed: " + reason(status)
             }
         }
 
         override fun onAdvertisingDataSet(advertisingSet: AdvertisingSet?, status: Int) {
-            if (status != AdvertisingSetCallback.ADVERTISE_SUCCESS) {
-                this@Advertiser.status = "data update failed: " + reason(status)
-            }
+            if (status != AdvertisingSetCallback.ADVERTISE_SUCCESS) this@Advertiser.status = "update failed: " + reason(status)
         }
 
         override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
@@ -63,19 +60,19 @@ class Advertiser(ctx: Context) {
     fun start(uuid: UUID): Boolean {
         val adv = adapter?.bluetoothLeAdvertiser
         if (adv == null) {
-            status = "this phone cannot send BLE advertisements"
+            status = "this phone cannot send Bluetooth advertisements"
             return false
         }
         val params = AdvertisingSetParameters.Builder()
             .setLegacyMode(true)
-            .setConnectable(false)
-            .setScannable(false)
+            .setConnectable(connectable)
+            .setScannable(connectable)      // legacy connectable advertisements must be scannable
             .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
             .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
             .build()
         status = "starting"
         started = true
-        adv.startAdvertisingSet(params, data(uuid), null, null, null, callback)
+        adv.startAdvertisingSet(params, data(uuid), if (connectable) AdvertiseData.Builder().build() else null, null, null, callback)
         return true
     }
 
@@ -107,10 +104,13 @@ class Advertiser(ctx: Context) {
     }
 }
 
-/** Foreground scanner for UUIDs whose first two bytes match [filter] (see BeaconFormat). */
+/**
+ * Foreground scanner for service UUIDs whose first two bytes match [prefix].
+ * [onUuid] gets the UUID, RSSI, time and the raw result (for the device address).
+ */
 @SuppressLint("MissingPermission")
-class Scanner(ctx: Context, private val filter: UUID, private val onUuid: (UUID, Int, Long) -> Unit) {
-    private val adapter = adapterOf(ctx)
+class Scanner(ctx: Context, private val prefix: UUID, private val onUuid: (UUID, Int, Long, ScanResult) -> Unit) {
+    private val adapter = bluetoothAdapter(ctx)
     private var running = false
 
     @Volatile var status: String = "idle"
@@ -126,7 +126,7 @@ class Scanner(ctx: Context, private val filter: UUID, private val onUuid: (UUID,
 
     private fun handle(r: ScanResult) {
         val now = System.currentTimeMillis()
-        r.scanRecord?.serviceUuids?.forEach { onUuid(it.uuid, r.rssi, now) }
+        r.scanRecord?.serviceUuids?.forEach { onUuid(it.uuid, r.rssi, now, r) }
     }
 
     fun start(): Boolean {
@@ -135,7 +135,7 @@ class Scanner(ctx: Context, private val filter: UUID, private val onUuid: (UUID,
             status = "Bluetooth scanner unavailable (is Bluetooth on?)"
             return false
         }
-        sc.startScan(listOf(filterFor(filter)), fastSettings(), callback)
+        sc.startScan(listOf(filterFor(prefix)), fastSettings(), callback)
         running = true
         status = "scanning"
         return true
@@ -149,7 +149,7 @@ class Scanner(ctx: Context, private val filter: UUID, private val onUuid: (UUID,
 
     companion object {
         fun filterFor(prefix: UUID): ScanFilter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(prefix), ParcelUuid(BeaconFormat.MAGIC_MASK))
+            .setServiceUuid(ParcelUuid(prefix), ParcelUuid(Wire.PREFIX_MASK))
             .build()
 
         fun fastSettings(): ScanSettings = ScanSettings.Builder()
@@ -163,23 +163,15 @@ class Scanner(ctx: Context, private val filter: UUID, private val onUuid: (UUID,
 }
 
 /**
- * Background wake test: the system scans for the teacher's call signal on the app's behalf,
- * even when the app is closed, and delivers matches to [WakeReceiver].
+ * Background scan run by the system on the app's behalf, even when the app is closed.
+ * Matches are delivered to the broadcast [intent].
  */
 @SuppressLint("MissingPermission")
-object WakeScan {
-    private fun intent(ctx: Context): PendingIntent {
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-        return PendingIntent.getBroadcast(
-            ctx, 7, Intent(ctx, WakeReceiver::class.java).setAction(WakeReceiver.ACTION), flags
-        )
-    }
-
+object BackgroundScan {
     /** Returns an error message, or null when armed. */
-    fun arm(ctx: Context): String? {
-        val sc = adapterOf(ctx)?.bluetoothLeScanner ?: return "Bluetooth scanner unavailable"
-        val filters = listOf(Scanner.filterFor(BeaconFormat.CALL_FILTER))
+    fun arm(ctx: Context, prefix: UUID, intent: PendingIntent): String? {
+        val sc = bluetoothAdapter(ctx)?.bluetoothLeScanner ?: return "Bluetooth scanner unavailable"
+        val filters = listOf(Scanner.filterFor(prefix))
         // FIRST_MATCH needs hardware filtering; fall back to ALL_MATCHES on phones without it.
         for (type in intArrayOf(ScanSettings.CALLBACK_TYPE_FIRST_MATCH, ScanSettings.CALLBACK_TYPE_ALL_MATCHES)) {
             val settings = ScanSettings.Builder()
@@ -187,7 +179,7 @@ object WakeScan {
                 .setCallbackType(type)
                 .build()
             val code = try {
-                sc.startScan(filters, settings, intent(ctx))
+                sc.startScan(filters, settings, intent)
             } catch (e: IllegalArgumentException) {
                 -1
             }
@@ -196,7 +188,7 @@ object WakeScan {
         return "could not arm the background scan on this phone"
     }
 
-    fun disarm(ctx: Context) {
-        adapterOf(ctx)?.bluetoothLeScanner?.stopScan(intent(ctx))
+    fun disarm(ctx: Context, intent: PendingIntent) {
+        bluetoothAdapter(ctx)?.bluetoothLeScanner?.stopScan(intent)
     }
 }

@@ -25,8 +25,8 @@ jobs:
       - name: Unit tests (core)
         run: ./gradlew --no-daemon :core:test
 
-      - name: Build Phase 0 Lab APK
-        run: ./gradlew --no-daemon :phase0-lab:assembleDebug
+      - name: Build APKs (student, teacher, Phase 0 lab)
+        run: ./gradlew --no-daemon :student-app:assembleDebug :teacher-app:assembleDebug :phase0-lab:assembleDebug
 
       - uses: actions/setup-python@v5
         with:
@@ -39,16 +39,22 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: phase0-lab-apk
-          path: phase0-lab/build/outputs/apk/debug/*.apk
+          name: apks
+          path: |
+            student-app/build/outputs/apk/debug/*.apk
+            teacher-app/build/outputs/apk/debug/*.apk
+            phase0-lab/build/outputs/apk/debug/*.apk
 
-      - name: Publish APK to the "phase0-latest" release
+      - name: Publish APKs to the "latest" and "phase0-latest" releases
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp student-app/build/outputs/apk/debug/student-app-debug.apk attendance-student.apk
+          cp teacher-app/build/outputs/apk/debug/teacher-app-debug.apk attendance-teacher.apk
           cp phase0-lab/build/outputs/apk/debug/phase0-lab-debug.apk phase0-lab.apk
-          gh release view phase0-latest >/dev/null 2>&1 || \
-            gh release create phase0-latest --prerelease --title "Phase 0 Lab (latest build)" \
-              --notes "Debug build of the Phase 0 test app from the latest commit on main. Install on Android 9 or later."
+          gh release view latest >/dev/null 2>&1 || \
+            gh release create latest --prerelease --title "Student and Teacher apps (latest build)" \
+              --notes "Debug builds from the latest commit on main. Install attendance-student.apk on student phones and attendance-teacher.apk on the teacher's phone (Android 9 or later)."
+          gh release upload latest attendance-student.apk attendance-teacher.apk --clobber
           gh release upload phase0-latest phase0-lab.apk --clobber

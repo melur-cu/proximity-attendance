@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import att.android.Notify
 import att.core.BeaconFormat
 
 /** Receives background scan matches for the teacher's call signal and shows a notification. */
@@ -46,11 +47,11 @@ class WakeReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        Notify.ensureChannel(ctx)
+        Notify.ensureChannel(ctx, NOTIFY_CHANNEL, "Attendance test")
         val open = PendingIntent.getActivity(
             ctx, 0, Intent(ctx, StudentActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val n = Notification.Builder(ctx, Notify.CHANNEL)
+        val n = Notification.Builder(ctx, NOTIFY_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("Attendance started (test)")
             .setContentText(String.format("Session %s, detected %.1f s after start. Tap to open.", BeaconFormat.hex(sessionId), delayS))

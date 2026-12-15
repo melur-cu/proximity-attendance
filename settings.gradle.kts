@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "proximity-attendance"
-include(":core", ":phase0-lab")
+include(":core", ":android-common", ":phase0-lab", ":student-app", ":teacher-app")

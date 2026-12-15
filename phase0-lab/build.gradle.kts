@@ -36,5 +36,5 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":core"))
+    implementation(project(":android-common"))
 }

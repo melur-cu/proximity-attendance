@@ -1,4 +1,4 @@
-package att.phase0
+package att.android
 
 import android.annotation.SuppressLint
 import android.media.AudioAttributes

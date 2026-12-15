@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.widget.TextView
+import att.android.*
 
 /** Start screen: permissions, mode choice, and this phone's capability report. */
 class MainActivity : Activity() {
@@ -13,7 +14,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Notify.ensureChannel(this)
+        Notify.ensureChannel(this, NOTIFY_CHANNEL, "Attendance test")
         val col = Ui.column(this)
         col.addView(Ui.text(this, 20f, bold = true).apply { text = "Attendance Phase 0 Lab" })
         col.addView(Ui.text(this, 14f).apply {
@@ -23,20 +24,17 @@ class MainActivity : Activity() {
         problems = Ui.text(this, 14f, bold = true)
         col.addView(problems)
         col.addView(Ui.button(this, "Grant permissions") {
-            val missing = Perms.missing(this)
-            if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
-            Perms.requestBluetoothOn(this)
+            Perms.request(this, mic = true)
         })
         col.addView(Ui.button(this, "Teacher mode") { startActivity(Intent(this, TeacherActivity::class.java)) })
         col.addView(Ui.button(this, "Student mode") { startActivity(Intent(this, StudentActivity::class.java)) })
-        col.addView(Ui.button(this, "Share this phone's report") { Ui.share(this, "Phase 0 phone report", DeviceInfo.report(this)) })
+        col.addView(Ui.button(this, "Share this phone's report") { Ui.share(this, "Phase 0 phone report", phase0Report(this)) })
         col.addView(Ui.text(this, 16f, bold = true).apply { text = "This phone" })
         report = Ui.text(this, 12f, mono = true)
         col.addView(report)
         Ui.screen(this, col)
 
-        val missing = Perms.missing(this)
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+        Perms.request(this, mic = true)
     }
 
     override fun onResume() {
@@ -50,8 +48,8 @@ class MainActivity : Activity() {
     }
 
     private fun update() {
-        val p = Perms.problems(this)
+        val p = Perms.problems(this, mic = true)
         problems.text = if (p.isEmpty()) "Ready." else p.joinToString("\n")
-        report.text = DeviceInfo.report(this)
+        report.text = phase0Report(this)
     }
 }

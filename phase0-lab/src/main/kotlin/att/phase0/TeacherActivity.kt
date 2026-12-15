@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
 import android.widget.TextView
+import att.android.*
 import att.core.BeaconFormat
 import att.core.CodeSchedule
 import att.core.Csv
@@ -60,7 +61,7 @@ class TeacherActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         call = Advertiser(this)
-        scanner = Scanner(this, BeaconFormat.BEACON_FILTER) { uuid, rssi, now -> onBeacon(uuid, rssi, now) }
+        scanner = Scanner(this, BeaconFormat.BEACON_FILTER) { uuid, rssi, now, _ -> onBeacon(uuid, rssi, now) }
 
         val col = Ui.column(this)
         col.addView(Ui.text(this, 13f).apply {
@@ -93,10 +94,10 @@ class TeacherActivity : Activity() {
     }
 
     private fun startSession() {
-        val problems = Perms.problems(this)
+        val problems = Perms.problems(this, mic = false)
         if (problems.isNotEmpty()) {
             header.text = problems.joinToString("\n")
-            Perms.requestBluetoothOn(this)
+            Perms.request(this, mic = false)
             return
         }
         synchronized(lock) {
@@ -211,7 +212,7 @@ class TeacherActivity : Activity() {
         val list = synchronized(lock) { phones.values.sortedBy { it.firstSeen }.toList() }
         val sb = StringBuilder()
         sb.append("# Phase 0 teacher results\n")
-        DeviceInfo.report(this).lineSequence().filter { it.isNotBlank() }.forEach { sb.append("# ").append(it).append('\n') }
+        phase0Report(this).lineSequence().filter { it.isNotBlank() }.forEach { sb.append("# ").append(it).append('\n') }
         sb.append("# session=").append(BeaconFormat.hex(sessionId)).append(" start_ms=").append(start)
             .append(" ultrasound=").append(ultrasoundOn).append(" amplitude=").append(player.amplitude)
             .append(" unknown_sightings=").append(unknownSightings).append('\n')
