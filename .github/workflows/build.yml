@@ -28,6 +28,16 @@ jobs:
       - name: Build APKs (student, teacher, Phase 0 lab)
         run: ./gradlew --no-daemon :student-app:assembleDebug :teacher-app:assembleDebug :phase0-lab:assembleDebug
 
+      - name: Screenshots of every screen (Paparazzi)
+        run: ./gradlew --no-daemon :teacher-app:recordPaparazziDebug :student-app:recordPaparazziDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: |
+            teacher-app/src/test/snapshots/images/*.png
+            student-app/src/test/snapshots/images/*.png
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

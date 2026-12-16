@@ -320,9 +320,12 @@ fun CheckRing(state: RingState, label: String, modifier: Modifier = Modifier) {
         initialValue = 0f, targetValue = 1f, label = "pulse",
         animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse),
     )
-    val fill = remember { Animatable(0f) }
-    val tick = remember { Animatable(0f) }
+    // Previews and screenshot tests show the finished state, since they render one frame.
+    val still = androidx.compose.ui.platform.LocalInspectionMode.current
+    val fill = remember { Animatable(if (still && state == RingState.DONE) 1f else 0f) }
+    val tick = remember { Animatable(if (still && state == RingState.DONE) 1f else 0f) }
     LaunchedEffect(state) {
+        if (still) return@LaunchedEffect
         if (state == RingState.DONE) {
             fill.animateTo(1f, tween(450))
             tick.animateTo(1f, tween(350))
