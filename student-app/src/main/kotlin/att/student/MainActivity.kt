@@ -33,6 +33,7 @@ class MainActivity : Activity() {
         col.addView(Ui.button(this, "Register with a teacher") {
             if (Profile.collegeId(this).isBlank()) editProfile() else startActivity(Intent(this, RegisterActivity::class.java))
         })
+        col.addView(Ui.button(this, "Leave requests") { startActivity(Intent(this, LeavesActivity::class.java)) })
         val row = Ui.row(this)
         row.addView(Ui.button(this, "My details") { editProfile() }, Ui.weighted())
         row.addView(Ui.button(this, "Permissions") { Perms.request(this, mic = true) }, Ui.weighted())

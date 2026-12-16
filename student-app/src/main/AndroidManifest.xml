@@ -31,6 +31,8 @@
         <activity android:name=".CheckInActivity" android:exported="false" android:label="Check in"
             android:launchMode="singleTop" />
 
+        <activity android:name=".LeavesActivity" android:exported="false" android:label="Leave" />
+
         <receiver android:name=".WakeReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

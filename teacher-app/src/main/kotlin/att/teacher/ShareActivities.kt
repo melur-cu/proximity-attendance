@@ -108,7 +108,7 @@ class ShareSendActivity : Activity() {
     private fun refresh() {
         list.removeAllViews()
         for (r in receivers.values) {
-            val sent = r.address in ready
+            val sent = ready.containsKey(r.address)
             list.addView(Ui.button(this, if (sent) "Sent to phone with code ${r.code}" else "Phone with code ${r.code}: tap if it matches") {
                 if (!sent) {
                     Ui.confirm(this, "Code ${r.code}", "Does the other phone show exactly ${r.code}?", "Yes, send") {
