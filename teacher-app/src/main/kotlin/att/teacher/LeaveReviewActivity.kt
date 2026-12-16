@@ -1,12 +1,13 @@
 package att.teacher
 
-import android.app.Activity
 import android.app.AlertDialog
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.setAppContent
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 import att.android.Perms
 import att.android.Ui
 import att.core.LeaveDecision
@@ -19,27 +20,18 @@ import java.util.Locale
  * Leave requests (LV-6 to LV-8). Keeps the leave inbox open while on screen, so students
  * nearby can deliver requests and collect decisions.
  */
-class LeaveReviewActivity : Activity() {
+class LeaveReviewActivity : ComponentActivity() {
 
     private lateinit var db: Db
-    private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private val ui = mutableStateOf(LeaveUi("", emptyList(), emptyList()))
     private val changed: () -> Unit = { refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         db = Db(this)
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Leave requests" })
-        col.addView(Ui.text(this, 13f).apply {
-            text = "While this screen is open, students nearby can send requests and receive your decisions. " +
-                "They also arrive during attendance sessions."
-        })
-        status = Ui.text(this, 13f)
-        col.addView(status)
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        Ui.screen(this, col)
+        setAppContent {
+            LeaveScreen(ui.value, onBack = { finish() }, onOpen = { id -> db.leave(id)?.let { open(it) } })
+        }
     }
 
     override fun onResume() {
@@ -54,21 +46,29 @@ class LeaveReviewActivity : Activity() {
     }
 
     private fun refresh() {
-        status.text = "Inbox: " + LeaveInbox.status
-        list.removeAllViews()
         val all = db.leaves(onlyPending = false)
         val pending = all.filter { it.decision == LeaveDecision.PENDING || it.decision == LeaveDecision.NEEDS_DOCUMENT }
-        list.addView(Ui.text(this, 17f, bold = true).apply { text = "Waiting (${pending.size})" })
-        if (pending.isEmpty()) list.addView(Ui.text(this, 14f).apply { text = "None." })
-        for (l in pending) list.addView(Ui.button(this, summary(l)) { open(l) })
-        list.addView(Ui.text(this, 17f, bold = true).apply { text = "Decided" })
-        for (l in all.filter { it !in pending }.take(50)) list.addView(Ui.button(this, summary(l) + "\n" + decisionText(l)) { open(l) })
+        fun line(l: LeaveRow) = Line(l.id, l.student.name, detailOf(l), markOf(l), if (l.hasPhoto) "Photo" else null)
+        ui.value = LeaveUi("Inbox: " + LeaveInbox.status, pending.map(::line), all.filter { it !in pending }.take(50).map(::line))
+    }
+
+    private fun markOf(l: LeaveRow): Mark = when (l.decision) {
+        LeaveDecision.APPROVED -> if (l.countsAs == LeaveDecision.GRANTED) Mark.GRANTED else Mark.EXCUSED
+        LeaveDecision.REJECTED -> Mark.ABSENT
+        LeaveDecision.NEEDS_DOCUMENT -> Mark.WARN
+        else -> Mark.WAITING
+    }
+
+    private fun detailOf(l: LeaveRow): String {
+        val days = if (l.sessionTag != 0) "Left a session early" else range(l.fromDay, l.toDay)
+        val course = if (l.courseName.isNotBlank()) ", ${l.courseName}" else ""
+        val status = if (l.decision == LeaveDecision.PENDING) "" else "\n" + decisionText(l)
+        return "${l.type}, $days$course$status"
     }
 
     private fun summary(l: LeaveRow): String {
         val days = if (l.sessionTag != 0) "left a session early" else range(l.fromDay, l.toDay)
-        return "${l.student.name} (${l.student.collegeId}) · ${l.type} · $days" +
-            (if (l.courseName.isNotBlank()) " · ${l.courseName}" else "") + (if (l.hasPhoto) " · photo" else "")
+        return "${l.student.name} (${l.student.collegeId}): ${l.type}, $days"
     }
 
     private fun decisionText(l: LeaveRow): String = when (l.decision) {

@@ -1,11 +1,13 @@
 package att.teacher
 
-import android.app.Activity
 import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.setAppContent
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.TextView
 import att.android.Advertiser
 import att.android.DeviceInfo
 import att.android.GattServer
@@ -26,7 +28,7 @@ import kotlin.math.abs
  * it, and plays the ultrasound code as proof that a registering phone is in the room.
  * Requests are saved as pending until the teacher approves them.
  */
-class RegistrationActivity : Activity() {
+class RegistrationActivity : ComponentActivity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var db: Db
@@ -39,8 +41,8 @@ class RegistrationActivity : Activity() {
     private var sessionTag = 0
     private val events = ArrayList<String>()
 
-    private lateinit var status: TextView
-    private lateinit var pending: TextView
+    private val ui = mutableStateOf(RegistrationUi("", emptyList(), null, emptyList(), emptyList()))
+    private var problem: String? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -58,23 +60,10 @@ class RegistrationActivity : Activity() {
         val course = db.course(courseId) ?: return finish()
         if (course.archived) return finish()
 
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Register phones: ${course.name}" })
-        col.addView(Ui.text(this, 13f).apply {
-            text = "Students open the Student app and tap \"Register with a teacher\". Keep this screen open, " +
-                "media volume at maximum. Check faces and ID cards, count the students registering, then approve."
-        })
-        status = Ui.text(this, 13f, mono = true)
-        col.addView(status)
-        val row = Ui.row(this)
-        row.addView(Ui.button(this, "Approve all") { approveAll() }, Ui.weighted())
-        row.addView(Ui.button(this, "One by one") { reviewOne() }, Ui.weighted())
-        col.addView(row)
-        col.addView(Ui.button(this, "Finish") { finish() })
-        col.addView(Ui.text(this, 17f, bold = true).apply { text = "Waiting for approval" })
-        pending = Ui.text(this, 14f)
-        col.addView(pending)
-        Ui.screen(this, col)
+        ui.value = ui.value.copy(course = course.name)
+        setAppContent {
+            RegistrationScreen(ui.value, onBack = { finish() }, onApproveAll = { approveAll() }, onReview = { reviewOne(it) })
+        }
         start()
     }
 
@@ -89,12 +78,14 @@ class RegistrationActivity : Activity() {
     private fun start() {
         val problems = Perms.problems(this, mic = false)
         if (problems.isNotEmpty()) {
-            status.text = problems.joinToString("\n")
+            problem = problems.joinToString("\n")
             Perms.request(this, mic = false)
+            refresh()
             return
         }
         if (Teacher.name(this).isBlank()) {
-            status.text = "Set your name on the home screen first."
+            problem = "Set your name on the home screen first."
+            refresh()
             return
         }
         val course = db.course(courseId) ?: return
@@ -166,7 +157,7 @@ class RegistrationActivity : Activity() {
         val list = db.pendingRegistrations(courseId)
         if (list.isEmpty()) return
         val flagged = list.count { !it.heardRoom || it.phoneChange }
-        val note = if (flagged > 0) "\n\n$flagged are flagged (no classroom sound or a new phone). Use \"One by one\" to check them." else ""
+        val note = if (flagged > 0) "\n\n$flagged are flagged (no classroom sound or a new phone). Tap them in the list to check them first." else ""
         Ui.confirm(this, "Approve ${list.size} phones?",
             "Count the students who registered in the room. It should be ${list.size}.$note", "Approve all") {
             db.approve(list.map { it.id })
@@ -175,12 +166,10 @@ class RegistrationActivity : Activity() {
         }
     }
 
-    private fun reviewOne() {
-        val list = db.pendingRegistrations(courseId)
-        if (list.isEmpty()) return
-        Ui.choose(this, "Choose a student", list.map { label(it) }) { i ->
-            val p = list[i]
-            Ui.choose(this, p.student.name, listOf("Approve", "Reject")) { a ->
+    private fun reviewOne(id: Long) {
+        val p = db.pendingRegistrations(courseId).firstOrNull { it.id == id } ?: return
+        run {
+            Ui.choose(this, label(p), listOf("Approve", "Reject")) { a ->
                 if (a == 0) db.approve(listOf(p.id)) else db.reject(p.id)
                 log((if (a == 0) "Approved " else "Rejected ") + p.student.name)
                 refresh()
@@ -188,9 +177,10 @@ class RegistrationActivity : Activity() {
         }
     }
 
-    private fun label(p: PendingRegistration): String =
-        "${p.student.name} (${p.student.collegeId}), ${p.phoneModel}" +
-            (if (!p.heardRoom) " ⚠ no classroom sound" else "") + (if (p.phoneChange) " ⚠ new phone" else "")
+    private fun label(p: PendingRegistration): String = "${p.student.name} (${p.student.collegeId})"
+
+    private fun detail(p: PendingRegistration): String = p.phoneModel +
+        (if (!p.heardRoom) ". Phone did not hear the classroom sound" else "") + (if (p.phoneChange) ". New phone for this student" else "")
 
     private fun log(msg: String) {
         events.add(0, msg)
@@ -199,9 +189,14 @@ class RegistrationActivity : Activity() {
 
     private fun refresh() {
         val list = db.pendingRegistrations(courseId)
-        status.text = "Bluetooth: ${advertiser.status}, ${server?.connected ?: 0} connected\n" +
-            "Classroom sound: " + (player.error ?: "playing") + "\n" +
-            "This phone: ${DeviceInfo.model()}\n\n" + events.joinToString("\n")
-        pending.text = if (list.isEmpty()) "None." else list.joinToString("\n") { label(it) }
+        ui.value = ui.value.copy(
+            status = listOf(
+                "Bluetooth: ${advertiser.status}, ${server?.connected ?: 0} connected",
+                "Classroom sound: " + (player.error ?: "playing"),
+            ),
+            problem = problem,
+            pending = list.map { Line(it.id, label(it), detail(it), if (!it.heardRoom || it.phoneChange) Mark.WARN else Mark.WAITING) },
+            events = events.toList(),
+        )
     }
 }

@@ -19,7 +19,7 @@
         android:allowBackup="false"
         android:label="@string/app_name"
         android:icon="@android:drawable/ic_menu_myplaces"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+        android:theme="@style/Theme.Attendance">
 
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

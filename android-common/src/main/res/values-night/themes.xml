@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Attendance" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:colorPrimary">@color/ink</item>
+    </style>
+    <color name="paper">#121A24</color>
+    <color name="ink">#A9C1E6</color>
+</resources>

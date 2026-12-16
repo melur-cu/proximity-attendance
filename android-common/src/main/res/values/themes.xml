@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose draws the screens; this theme styles system dialogs, date pickers and the window. -->
+    <style name="Theme.Attendance" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:colorPrimary">@color/ink</item>
+    </style>
+    <color name="paper">#F7F8F5</color>
+    <color name="ink">#1D3557</color>
+</resources>

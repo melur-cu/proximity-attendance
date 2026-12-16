@@ -1,14 +1,15 @@
 package att.teacher
 
-import android.app.Activity
 import android.app.AlertDialog
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.setAppContent
 import android.bluetooth.BluetoothDevice
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import att.android.Advertiser
 import att.android.GattClient
 import att.android.GattServer
@@ -24,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Sends a course's student list to another teacher's phone nearby (SHR-1 to SHR-5).
  * Both phones show a 6-digit code; the list is sent only after this teacher confirms it matches.
  */
-class ShareSendActivity : Activity() {
+class ShareSendActivity : ComponentActivity() {
 
     private class Receiver(val address: String, val code: String, val key: ByteArray)
 
@@ -37,9 +38,10 @@ class ShareSendActivity : Activity() {
     private val ready = ConcurrentHashMap<String, ByteArray>()
     private var server: GattServer? = null
     private lateinit var advertiser: Advertiser
-
-    private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private val ui = mutableStateOf(ShareUi("Share list", null,
+        "On the other teacher's phone: Teacher app, menu, Receive a student list. Their phone appears below with a code. " +
+            "Send only if both phones show the same code.", null, false, emptyList()))
+    private val rowAddress = HashMap<Long, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,22 +50,12 @@ class ShareSendActivity : Activity() {
         courseId = intent.getLongExtra(CourseActivity.EXTRA_COURSE, 0)
         val course = db.course(courseId) ?: return finish()
         advertiser = Advertiser(this, connectable = true)
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Share list: ${course.name}" })
-        col.addView(Ui.text(this, 13f).apply {
-            text = "On the other teacher's phone: Teacher app → Receive a student list. " +
-                "Their phone appears below with a code. Send only if both phones show the same code."
-        })
-        status = Ui.text(this, 14f)
-        col.addView(status)
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        col.addView(Ui.button(this, "Finish") { finish() })
-        Ui.screen(this, col)
+        ui.value = ui.value.copy(subtitle = course.name)
+        setAppContent { ShareScreen(ui.value, onBack = { finish() }, onRow = { id -> rowAddress[id]?.let { confirmSend(it) } }) }
 
         val roster = db.roster(courseId)
         if (roster.isEmpty()) {
-            status.text = "This register has no students to share."
+            ui.value = ui.value.copy(status = "This register has no students to share.")
             return
         }
         Ui.chooseMany(this, "Students to share", roster.map { "${it.student.name} (${it.student.collegeId})" }) { picked ->
@@ -81,7 +73,7 @@ class ShareSendActivity : Activity() {
     private fun start(course: Course) {
         val p = Perms.problems(this, mic = false)
         if (p.isNotEmpty()) {
-            status.text = p.joinToString("\n")
+            ui.value = ui.value.copy(status = p.joinToString("\n"))
             Perms.request(this, mic = false)
             return
         }
@@ -102,37 +94,42 @@ class ShareSendActivity : Activity() {
             ),
         ).also { it.start() }
         advertiser.start(Wire.open(Wire.SHARE, Teacher.tag(this), EcKeys.randomInt()))
-        status.text = "Ready to send ${students.size} students. Waiting for the other phone…"
+        ui.value = ui.value.copy(status = "Ready to send ${students.size} students. Waiting for the other phone.", busy = true)
     }
 
     private fun refresh() {
-        list.removeAllViews()
-        for (r in receivers.values) {
+        rowAddress.clear()
+        val rows = receivers.values.mapIndexed { n, r ->
+            rowAddress[n.toLong()] = r.address
             val sent = ready.containsKey(r.address)
-            list.addView(Ui.button(this, if (sent) "Sent to phone with code ${r.code}" else "Phone with code ${r.code}: tap if it matches") {
-                if (!sent) {
-                    Ui.confirm(this, "Code ${r.code}", "Does the other phone show exactly ${r.code}?", "Yes, send") {
-                        ready[r.address] = Share.seal(r.key, Teacher.name(this), db.course(courseId)?.name ?: "", students)
-                        db.audit("list_shared", "course=$courseId students=${students.size} code=${r.code}")
-                        refresh()
-                    }
-                }
-            })
+            Line(n.toLong(), "Code ${r.code}", if (sent) "Sent" else "Tap if the other phone shows the same code",
+                if (sent) Mark.OK else Mark.WAITING)
+        }
+        ui.value = ui.value.copy(rows = rows)
+    }
+
+    private fun confirmSend(address: String) {
+        val r = receivers[address] ?: return
+        if (ready.containsKey(address)) return
+        Ui.confirm(this, "Code ${r.code}", "Does the other phone show exactly ${r.code}?", "Yes, send") {
+            ready[address] = Share.seal(r.key, Teacher.name(this), db.course(courseId)?.name ?: "", students)
+            db.audit("list_shared", "course=$courseId students=${students.size} code=${r.code}")
+            ui.value = ui.value.copy(status = "Sent ${students.size} students.", busy = false)
+            refresh()
         }
     }
 }
 
 /** Receives a student list from another teacher's phone and saves it into a register. */
-class ShareReceiveActivity : Activity() {
+class ShareReceiveActivity : ComponentActivity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var db: Db
     private lateinit var scanner: Scanner
     private val found = LinkedHashMap<Int, BluetoothDevice>()
     @Volatile private var busy = false
-
-    private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private val ui = mutableStateOf(ShareUi("Receive a student list", null,
+        "The other teacher opens a course, then menu, Share list with a teacher.", null, true, emptyList()))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,21 +143,16 @@ class ShareReceiveActivity : Activity() {
                 }
             }
         }
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Receive a student list" })
-        col.addView(Ui.text(this, 13f).apply { text = "The other teacher opens a course → Share list with a teacher." })
-        status = Ui.text(this, 14f)
-        col.addView(status)
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        Ui.screen(this, col)
+        setAppContent {
+            ShareScreen(ui.value, onBack = { finish() }, onRow = { tag -> found[tag.toInt()]?.let { connect(it) } })
+        }
     }
 
     override fun onResume() {
         super.onResume()
         val p = Perms.problems(this, mic = false)
         if (p.isNotEmpty()) {
-            status.text = p.joinToString("\n")
+            say(p.joinToString("\n"), false)
             Perms.request(this, mic = false)
             return
         }
@@ -173,17 +165,23 @@ class ShareReceiveActivity : Activity() {
         super.onPause()
     }
 
+    private fun say(text: String?, working: Boolean) {
+        ui.value = ui.value.copy(status = text, busy = working)
+    }
+
     private fun refresh() {
         if (busy) return
-        status.text = if (found.isEmpty()) "Looking for a teacher sharing a list…" else "Tap the teacher's phone:"
-        list.removeAllViews()
-        for ((tag, device) in found) list.addView(Ui.button(this, "Teacher phone ${att.core.BeaconFormat.hex(tag)}") { connect(device) })
+        ui.value = ui.value.copy(
+            status = if (found.isEmpty()) "Looking for a teacher sharing a list." else "Tap the teacher's phone.",
+            busy = found.isEmpty(),
+            rows = found.keys.map { Line(it.toLong(), "Teacher phone ${att.core.BeaconFormat.hex(it)}", "Sharing a list nearby") },
+        )
     }
 
     private fun connect(device: BluetoothDevice) {
         busy = true
-        list.removeAllViews()
-        status.text = "Connecting…"
+        ui.value = ui.value.copy(rows = emptyList())
+        say("Connecting.", true)
         Thread {
             val client = GattClient(this, device)
             try {
@@ -212,7 +210,7 @@ class ShareReceiveActivity : Activity() {
             .setPositiveButton("It matches") { _, _ -> receive(client, key) }
             .setNegativeButton("It does not match") { _, _ -> client.close(); fail("Cancelled: the codes did not match.") }
             .show()
-        status.text = "Code $code. Waiting for the other teacher to send…"
+        say("Code $code. Waiting for the other teacher to send.", true)
     }
 
     private fun receive(client: GattClient, key: ByteArray) {
@@ -242,15 +240,15 @@ class ShareReceiveActivity : Activity() {
             }
             db.audit("list_received", "from=$from course=$courseName into=$target students=${students.size} added=$added")
             busy = false
-            status.text = "Saved: $added new students, ${students.size - added} already there. " +
-                "They register their phones with you in your first class."
+            say("Saved: $added new students, ${students.size - added} already there. " +
+                "They register their phones with you in your first class.", false)
             found.clear()
         }
     }
 
     private fun fail(msg: String) {
         busy = false
-        status.text = msg
+        say(msg, false)
         main.postDelayed({ refresh() }, 3000)
     }
 }

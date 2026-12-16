@@ -1,12 +1,15 @@
 package att.teacher
 
-import android.app.Activity
 import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.Tone
+import att.android.ui.setAppContent
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import att.android.Advertiser
 import att.android.Perms
 import att.android.Scanner
@@ -22,7 +25,7 @@ import att.core.Wire
  * Attendance session (CHK-1 to CHK-13): sends the call signal and ultrasound code, recognises
  * student beacons, marks present or late, and acknowledges each student in the call signal.
  */
-class AttendanceActivity : Activity() {
+class AttendanceActivity : ComponentActivity() {
 
     private class Seen(val firstSeen: Long) {
         var count = 0
@@ -52,10 +55,10 @@ class AttendanceActivity : Activity() {
     private var roster: List<RosterEntry> = emptyList()
     private var marks: Map<Long, String> = emptyMap()
 
-    private lateinit var header: TextView
+    private val ui = mutableStateOf(AttendanceUi("", false, "", 0, 0, 0, emptyList(), emptyList(), "", 0))
+    private var problem: String? = null
     private val inboxChanged: () -> Unit = { refresh() }
     private var inboxHeld = false
-    private lateinit var list: LinearLayout
 
     private val tick = object : Runnable {
         override fun run() {
@@ -87,21 +90,22 @@ class AttendanceActivity : Activity() {
         call = Advertiser(this)
         scanner = Scanner(this, Wire.BEACON_PREFIX) { uuid, rssi, now, _ -> onBeacon(uuid, rssi, now) }
 
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = course.name })
-        header = Ui.text(this, 14f)
-        col.addView(header)
-        val row = Ui.row(this)
-        row.addView(Ui.button(this, "End session") { end() }, Ui.weighted())
-        row.addView(Ui.button(this, "Headcount") { headcount() }, Ui.weighted())
-        col.addView(row)
-        col.addView(Ui.button(this, "Leave requests") {
-            startActivity(android.content.Intent(this, LeaveReviewActivity::class.java))
+        ui.value = ui.value.copy(course = course.name)
+        setAppContent {
+            AttendanceScreen(
+                ui.value,
+                onBack = { if (running) end() else finish() },
+                onStudent = { id -> roster.firstOrNull { it.student.id == id }?.let { manual(it) } },
+                onEnd = { if (running) end() else finish() },
+                onHeadcount = { headcount() },
+                onLeave = { startActivity(android.content.Intent(this, LeaveReviewActivity::class.java)) },
+            )
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (running) end() else finish()
+            }
         })
-        col.addView(Ui.text(this, 12f).apply { text = "Tap a student to mark by hand." })
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        Ui.screen(this, col)
         start()
     }
 
@@ -111,14 +115,12 @@ class AttendanceActivity : Activity() {
         super.onDestroy()
     }
 
-    override fun onBackPressed() {
-        if (running) end() else super.onBackPressed()
-    }
 
     private fun start() {
         val problems = Perms.problems(this, mic = false)
         if (problems.isNotEmpty()) {
-            header.text = problems.joinToString("\n")
+            problem = problems.joinToString("\n")
+            refresh()
             Perms.request(this, mic = false)
             return
         }
@@ -164,29 +166,37 @@ class AttendanceActivity : Activity() {
     }
 
     private fun refresh() {
-        marks = db.attendance(sessionId)
+        marks = if (sessionId != 0L) db.attendance(sessionId) else emptyMap()
         val present = marks.values.count { it == "present" }
         val late = marks.values.count { it == "late" }
         val noPhone = roster.count { it.secret == null }
         val elapsed = (System.currentTimeMillis() - startedAt) / 1000
-        header.text = (if (running) "Running ${elapsed / 60}:${String.format("%02d", elapsed % 60)}" else "Ended") +
-            "\nPresent $present · Late $late · Not yet ${roster.size - present - late} of ${roster.size}" +
-            (if (noPhone > 0) "\n$noPhone have no approved phone: mark them by hand" else "") +
-            "\nCall signal: ${call.status} · Sound: ${player.error ?: "playing"} · Unknown beacons: $unknownBeacons" +
-            "\nLeave inbox: ${LeaveInbox.status} · waiting: ${db.leaves(onlyPending = true).size}"
-        list.removeAllViews()
+        val notices = ArrayList<Pair<String, Tone>>()
+        problem?.let { notices += it to Tone.ERROR }
+        if (noPhone > 0) notices += "$noPhone without a registered phone. Mark them by hand." to Tone.WARNING
+        player.error?.let { notices += "Classroom sound problem: $it" to Tone.ERROR }
+        if (call.status.startsWith("failed")) notices += "Attendance signal ${call.status}" to Tone.ERROR
         val order = roster.sortedWith(compareBy({ marks[it.student.id] != null }, { it.student.name }))
-        for (e in order) {
-            val mark = marks[e.student.id]
-            val prefix = when (mark) {
-                "present" -> "✓ "
-                "late" -> "◔ late  "
-                "absent" -> "✗ absent  "
-                else -> "·  "
+        val rows = order.map { e ->
+            val m = marks[e.student.id]
+            val mark = when (m) {
+                "present" -> Mark.PRESENT
+                "late" -> Mark.LATE
+                "absent" -> Mark.ABSENT
+                "excused" -> Mark.EXCUSED
+                else -> Mark.NONE
             }
-            val label = prefix + e.student.name + (if (e.secret == null) "  (no phone)" else "")
-            list.addView(Ui.button(this, label) { manual(e) })
+            val detail = e.student.collegeId + if (e.secret == null) ", no phone" else ""
+            Line(e.student.id, e.student.name, detail, mark)
         }
+        ui.value = ui.value.copy(
+            running = running,
+            elapsed = String.format("%d:%02d", elapsed / 60, elapsed % 60),
+            present = present, late = late, total = roster.size,
+            students = rows, notices = notices,
+            status = "Signal ${call.status}, sound ${player.error ?: "playing"}, unknown beacons $unknownBeacons, leave inbox ${LeaveInbox.status}",
+            leaveWaiting = db.leaves(onlyPending = true).size,
+        )
     }
 
     private fun manual(e: RosterEntry) {
