@@ -34,7 +34,7 @@ class ScreensTest {
         ),
     )
 
-    private fun attendance(dark: Boolean = false) = AttendanceUi(
+    private fun sampleAttendance() = AttendanceUi(
         course = "Physics 101, section A", running = true, elapsed = "6:42", present = 31, late = 3, total = 42,
         students = names.mapIndexed { i, (n, id) ->
             val m = when (i) { 0, 1, 4, 6 -> Mark.PRESENT; 2 -> Mark.LATE; 5 -> Mark.EXCUSED; else -> Mark.NONE }
@@ -86,11 +86,11 @@ class ScreensTest {
         }
     }
 
-    @Test fun attendance() = paparazzi.snapshot { AppTheme { AttendanceScreen(attendance(), {}, {}, {}, {}, {}) } }
+    @Test fun attendance() = paparazzi.snapshot { AppTheme { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
 
     @Test fun attendanceDark() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(nightMode = NightMode.NIGHT))
-        paparazzi.snapshot { AppTheme(dark = true) { AttendanceScreen(attendance(), {}, {}, {}, {}, {}) } }
+        paparazzi.snapshot { AppTheme(dark = true) { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
     }
 
     @Test fun leave() = paparazzi.snapshot {
