@@ -6,7 +6,9 @@ only the teacher's phone can recognise; the teacher's phone marks who is in the 
 confirms each student back over the same signal. Full requirements, UML and pipelines are in
 the project's requirements doc.
 
-**Status: Phase 1 (core prototype).** Phase 0 feasibility tests passed on the phones tried so far.
+**Status: Phase 2.** Phase 0 feasibility and Phase 1 (registration and check-in) work on real
+phones. Phase 2 adds semesters, moving students between registers, leave requests and sharing
+student lists between teachers. Google Drive sync comes next.
 
 ## Get the apps
 
@@ -42,6 +44,34 @@ app stays available on the [phase0-latest](../../releases/tag/phase0-latest) rel
    records everyone else as absent.
 5. **Share attendance (CSV)** on the course screen exports the register.
 
+**Semesters and registers**
+
+- Home → **+ New semester**, then **+ New course register** in it. Tap a semester to archive it
+  (its registers become read-only but can still be exported).
+- On a course: **Copy students to…** another register, **New register from this** (same settings,
+  with or without the students), **Remove a student** (past attendance is kept), **Semester…**.
+
+**Leave**
+
+1. Student app → **Leave requests** → **+ Apply for leave**: teacher, course (or all), type, dates,
+   reason, optional photo of a certificate. Requests up to 7 days late are accepted.
+2. The request is delivered over Bluetooth, encrypted and signed, the next time the student checks
+   in, or with **Send and check decisions now** near the teacher. After being marked present,
+   **Leave this session early** sends a request at once.
+3. Teacher app → **Leave requests** (also reachable during an attendance session): approve as
+   **excused** (left out of the percentage) or **attendance granted** (counted present), ask for a
+   document, or reject, with a comment. A warning appears past the course's leave limit.
+4. Decisions reach the student's phone at its next check-in. Leave approved in advance covers
+   sessions held later. **Record leave** on a course enters leave from a paper certificate.
+
+**Sharing a student list with another teacher**
+
+1. Teacher A: course → **Share list with a teacher** → pick students.
+2. Teacher B: home → **Receive a student list** → tap A's phone.
+3. Both phones show a 6-digit code. B taps **It matches**, A taps **Yes, send** only if the codes
+   are the same. B saves the list into a new or existing register.
+4. Students then register their phones with teacher B in B's first class.
+
 ## What Phase 1 includes
 
 | Area | Done in Phase 1 |
@@ -52,9 +82,12 @@ app stays available on the [phase0-latest](../../releases/tag/phase0-latest) rel
 | Student phone | Beacon secrets locked by fingerprint or face (60 s after confirming), background notification, boot re-arm, confirmed-attendance history |
 | Teacher phone | Course registers, roster, manual marks with reasons, headcount, CSV export, audit log chained with Ascon-Hash256 and checkable from the app |
 
-Not yet (Phase 2 and later): semesters and migration, leave requests, Google Drive sync and
-recovery, teacher-to-teacher sharing, attestation checks, database encryption (SQLCipher),
-QR fallback, iOS.
+Phase 2 adds semesters, migration, leave requests (encrypted with Ascon-AEAD128 using a key
+derived from the beacon secret, signed with the student's hardware key) and list sharing
+(P-256 ECDH, 6-digit code, Ascon-AEAD128).
+
+Not yet: Google Drive sync and recovery, sharing phone registrations between teachers (lists
+only for now), attestation checks, database encryption (SQLCipher), QR fallback, iOS.
 
 ## Repository layout
 
@@ -89,6 +122,8 @@ Every Bluetooth payload is one 128-bit service UUID in a legacy advertisement.
 | `A7 73` | Student | 14-byte beacon tag = Ascon-CXOF128("ATT-BEACON-1", secret ‖ session ‖ code) |
 | `A7 74` | Teacher | teacher tag (4) ‖ session (4) ‖ epoch (1) ‖ page (1) ‖ 32 acknowledgement bits |
 | `A7 75` | Teacher | teacher tag (4) ‖ registration session (4); connectable, GATT service `a7751000-…` |
+| `A7 76` | Teacher | teacher tag (4); connectable leave inbox, GATT service `a7761000-…` |
+| `A7 77` | Teacher | teacher tag (4) ‖ share session (4); connectable list share, GATT service `a7771000-…` |
 
 Acknowledgement bit for a student = acknowledged XOR Ascon-CXOF128("ATT-ACK-1", secret ‖ session ‖ epoch),
 so only that student can read it. The student's roster index picks the page (32 students per page).
