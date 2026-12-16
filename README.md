@@ -130,3 +130,15 @@ so only that student can read it. The student's roster index picks the page (32 
 
 Ultrasound: 4-FSK at 18.0–19.125 kHz with a 19.5 kHz sync tone, 32-bit code + CRC-8, new code
 every 5 seconds. Details in `core/src/main/kotlin/att/core/Ultrasound.kt`.
+
+## Interface
+
+Both apps use Jetpack Compose with Material 3 and a shared "register book" style (in `android-common/ui`):
+
+- **Type:** Atkinson Hyperlegible, a font made to keep characters like 0/O and 1/l apart (SIL Open Font License).
+- **Colour:** ink navy on paper. Green means present, amber late, red absent and slate excused. Every state also has a margin mark (✓, L, A, E, G), so it doesn't depend on colour alone.
+- **Layout:** one main action at the bottom of each screen; less common actions sit in the ⋮ menu.
+- **Dark theme:** follows the phone setting.
+- **Motion:** only the student check-in ring moves. It breathes while checking in, then fills with a tick when marked present, or shows a cross if the teacher's phone did not confirm.
+
+CI renders every screen with Paparazzi and pushes the PNGs to the `screenshots` branch, so you can review the look without a phone.
