@@ -26,7 +26,18 @@ object Teacher {
     }
 }
 
-data class Course(val id: Long, val name: String, val lateAfterMin: Int, val rssiLimit: Int)
+data class Course(
+    val id: Long, val name: String, val lateAfterMin: Int, val rssiLimit: Int,
+    val semesterId: Long?, val grantedLeaveLimit: Int, val archived: Boolean,
+)
+data class Semester(val id: Long, val name: String, val archived: Boolean)
+
+/** A leave request as the teacher sees it (LV-6). */
+data class LeaveRow(
+    val id: Long, val requestId: Long, val student: Student, val type: String, val fromDay: Int, val toDay: Int,
+    val sessionTag: Int, val courseName: String, val reason: String, val hasPhoto: Boolean, val receivedAt: Long,
+    val decision: Int, val countsAs: Int, val comment: String, val byTeacher: Boolean,
+)
 data class Student(val id: Long, val collegeId: String, val name: String)
 
 /** A student in a course with their phone status. [secret] is set only for an approved, active phone. */
@@ -44,9 +55,21 @@ data class SessionRow(val id: Long, val courseId: Long, val startedAt: Long, val
  * Encryption at rest (SQLCipher) comes in Phase 3; until then Android's file-based
  * encryption protects it.
  */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
+private const val COURSE_SELECT = """SELECT c.id, c.name, c.late_after_min, c.rssi_limit, c.semester_id, c.granted_leave_limit,
+              COALESCE((SELECT archived FROM semester m WHERE m.id = c.semester_id), 0) FROM course c"""
+
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
+        createV1(db)
+        upgradeTo2(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) upgradeTo2(db)
+    }
+
+    private fun createV1(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE course (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
             created_at INTEGER NOT NULL, late_after_min INTEGER NOT NULL DEFAULT 10, rssi_limit INTEGER NOT NULL DEFAULT -100)""")
         db.execSQL("""CREATE TABLE student (id INTEGER PRIMARY KEY AUTOINCREMENT, college_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL)""")
@@ -65,31 +88,121 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
             detail TEXT NOT NULL, prev_hash BLOB NOT NULL, hash BLOB NOT NULL)""")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    /** Version 2: semesters (CRS-1 to CRS-9), removed students (CRS-7), leave requests (LV-1 to LV-14). */
+    private fun upgradeTo2(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE semester (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)")
+        db.execSQL("ALTER TABLE course ADD COLUMN semester_id INTEGER")
+        db.execSQL("ALTER TABLE course ADD COLUMN granted_leave_limit INTEGER NOT NULL DEFAULT 5")
+        db.execSQL("ALTER TABLE enrollment ADD COLUMN removed_at INTEGER")
+        db.execSQL("""CREATE TABLE leave_request (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL,
+            student_id INTEGER NOT NULL, leave_type TEXT NOT NULL, from_day INTEGER NOT NULL, to_day INTEGER NOT NULL,
+            session_tag INTEGER NOT NULL DEFAULT 0, course_name TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
+            certificate BLOB, received_at INTEGER NOT NULL, decision INTEGER NOT NULL DEFAULT 0,
+            counts_as INTEGER NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '', decided_at INTEGER,
+            by_teacher INTEGER NOT NULL DEFAULT 0, UNIQUE (student_id, request_id))""")
+        db.execSQL("CREATE INDEX leave_student ON leave_request(student_id)")
+    }
 
     // ---- courses ----
 
-    fun courses(): List<Course> = readableDatabase.rawQuery(
-        "SELECT id, name, late_after_min, rssi_limit FROM course ORDER BY name", null
-    ).use { c -> c.map { Course(it.getLong(0), it.getString(1), it.getInt(2), it.getInt(3)) } }
+    private fun courseOf(it: Cursor) = Course(it.getLong(0), it.getString(1), it.getInt(2), it.getInt(3),
+        if (it.isNull(4)) null else it.getLong(4), it.getInt(5), it.getInt(6) == 1)
 
-    fun course(id: Long): Course? = readableDatabase.rawQuery(
-        "SELECT id, name, late_after_min, rssi_limit FROM course WHERE id = ?", arrayOf(id.toString())
-    ).use { c -> c.map { Course(it.getLong(0), it.getString(1), it.getInt(2), it.getInt(3)) }.firstOrNull() }
+    fun courses(): List<Course> = readableDatabase.rawQuery("$COURSE_SELECT ORDER BY c.name", null)
+        .use { c -> c.map { courseOf(it) } }
 
-    fun addCourse(name: String): Long {
+    fun course(id: Long): Course? = readableDatabase.rawQuery("$COURSE_SELECT WHERE c.id = ?", arrayOf(id.toString()))
+        .use { c -> c.map { courseOf(it) }.firstOrNull() }
+
+    fun addCourse(name: String, semesterId: Long? = null): Long {
         val id = writableDatabase.insert("course", null, ContentValues().apply {
             put("name", name); put("created_at", System.currentTimeMillis())
+            if (semesterId != null) put("semester_id", semesterId)
         })
-        audit("course_created", "$id $name")
+        audit("course_created", "$id $name semester=$semesterId")
         return id
     }
 
-    fun setCourseSettings(id: Long, lateAfterMin: Int, rssiLimit: Int) {
+    fun setCourseSettings(id: Long, lateAfterMin: Int, rssiLimit: Int, grantedLeaveLimit: Int) {
         writableDatabase.update("course", ContentValues().apply {
-            put("late_after_min", lateAfterMin); put("rssi_limit", rssiLimit)
+            put("late_after_min", lateAfterMin); put("rssi_limit", rssiLimit); put("granted_leave_limit", grantedLeaveLimit)
         }, "id = ?", arrayOf(id.toString()))
-        audit("course_settings", "$id late=$lateAfterMin rssi=$rssiLimit")
+        audit("course_settings", "$id late=$lateAfterMin rssi=$rssiLimit granted_limit=$grantedLeaveLimit")
+    }
+
+    /** New register copying settings from [from], optionally with its current students (CRS-8). */
+    fun copyCourse(from: Long, name: String, semesterId: Long?, withStudents: Boolean): Long {
+        val src = course(from) ?: return -1
+        val id = addCourse(name, semesterId)
+        setCourseSettings(id, src.lateAfterMin, src.rssiLimit, src.grantedLeaveLimit)
+        if (withStudents) migrate(from, id, roster(from).map { it.student.id })
+        return id
+    }
+
+    fun setCourseSemester(courseId: Long, semesterId: Long?) {
+        writableDatabase.update("course", ContentValues().apply {
+            if (semesterId == null) putNull("semester_id") else put("semester_id", semesterId)
+        }, "id = ?", arrayOf(courseId.toString()))
+        audit("course_semester", "course=$courseId semester=$semesterId")
+    }
+
+    // ---- semesters (CRS-1, CRS-3, CRS-9) ----
+
+    fun semesters(): List<Semester> = readableDatabase.rawQuery(
+        "SELECT id, name, archived FROM semester ORDER BY created_at DESC", null
+    ).use { c -> c.map { Semester(it.getLong(0), it.getString(1), it.getInt(2) == 1) } }
+
+    fun addSemester(name: String): Long {
+        val id = writableDatabase.insert("semester", null, ContentValues().apply {
+            put("name", name); put("created_at", System.currentTimeMillis())
+        })
+        audit("semester_created", "$id $name")
+        return id
+    }
+
+    fun setArchived(semesterId: Long, archived: Boolean) {
+        writableDatabase.update("semester", ContentValues().apply { put("archived", if (archived) 1 else 0) },
+            "id = ?", arrayOf(semesterId.toString()))
+        audit(if (archived) "semester_archived" else "semester_unarchived", "$semesterId")
+    }
+
+    // ---- migration and removal (CRS-5 to CRS-7) ----
+
+    /** Copies students into [to]; returns how many were new there. Attendance is not copied. */
+    fun migrate(from: Long, to: Long, studentIds: List<Long>): Int {
+        val db = writableDatabase
+        var added = 0
+        db.beginTransaction()
+        try {
+            for (sid in studentIds) {
+                val existing = db.rawQuery("SELECT removed_at FROM enrollment WHERE course_id = ? AND student_id = ?",
+                    arrayOf(to.toString(), sid.toString())).use { if (it.moveToFirst()) (if (it.isNull(0)) 0 else 1) else -1 }
+                when (existing) {
+                    -1 -> {
+                        db.insert("enrollment", null, ContentValues().apply {
+                            put("course_id", to); put("student_id", sid); put("added_at", System.currentTimeMillis())
+                        })
+                        added++
+                    }
+                    1 -> {
+                        db.update("enrollment", ContentValues().apply { putNull("removed_at") },
+                            "course_id = ? AND student_id = ?", arrayOf(to.toString(), sid.toString()))
+                        added++
+                    }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        audit("students_migrated", "from=$from to=$to selected=${studentIds.size} added=$added")
+        return added
+    }
+
+    fun removeStudent(courseId: Long, studentId: Long) {
+        writableDatabase.update("enrollment", ContentValues().apply { put("removed_at", System.currentTimeMillis()) },
+            "course_id = ? AND student_id = ?", arrayOf(courseId.toString(), studentId.toString()))
+        audit("student_removed", "course=$courseId student=$studentId")
     }
 
     // ---- students and enrollment ----
@@ -109,6 +222,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
         db.insertWithOnConflict("enrollment", null, ContentValues().apply {
             put("course_id", courseId); put("student_id", s.id); put("added_at", System.currentTimeMillis())
         }, SQLiteDatabase.CONFLICT_IGNORE)
+        db.update("enrollment", ContentValues().apply { putNull("removed_at") },
+            "course_id = ? AND student_id = ?", arrayOf(courseId.toString(), s.id.toString()))
         return s
     }
 
@@ -118,7 +233,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
               (SELECT approved FROM registration r WHERE r.student_id = s.id AND r.revoked_at IS NULL ORDER BY r.id DESC LIMIT 1),
               (SELECT beacon_secret FROM registration r WHERE r.student_id = s.id AND r.revoked_at IS NULL AND r.approved = 1 ORDER BY r.id DESC LIMIT 1)
            FROM enrollment e JOIN student s ON s.id = e.student_id
-           WHERE e.course_id = ? ORDER BY s.name""", arrayOf(courseId.toString())
+           WHERE e.course_id = ? AND e.removed_at IS NULL ORDER BY s.name""", arrayOf(courseId.toString())
     ).use { c ->
         c.map {
             val approvedFlag = if (it.isNull(4)) -1 else it.getInt(4)
@@ -178,7 +293,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
         """SELECT r.id, s.id, s.college_id, s.name, r.phone_model, r.heard_room,
               (SELECT COUNT(*) FROM registration o WHERE o.student_id = s.id AND o.approved = 1 AND o.revoked_at IS NULL)
            FROM registration r JOIN student s ON s.id = r.student_id
-           JOIN enrollment e ON e.student_id = s.id AND e.course_id = ?
+           JOIN enrollment e ON e.student_id = s.id AND e.course_id = ? AND e.removed_at IS NULL
            WHERE r.approved = 0 AND r.revoked_at IS NULL ORDER BY s.name""", arrayOf(courseId.toString())
     ).use { c ->
         c.map {
@@ -228,11 +343,13 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
         val db = writableDatabase
         db.execSQL(
             """INSERT OR IGNORE INTO attendance (session_id, student_id, status, method)
-               SELECT ?, student_id, 'absent', 'none' FROM enrollment WHERE course_id = ?""",
+               SELECT ?, student_id, 'absent', 'none' FROM enrollment WHERE course_id = ? AND removed_at IS NULL""",
             arrayOf<Any>(sessionId, courseId)
         )
         db.update("session", ContentValues().apply { put("ended_at", System.currentTimeMillis()) }, "id = ?", arrayOf(sessionId.toString()))
         audit("session_ended", "session=$sessionId")
+        // Leave approved in advance covers this session too (LV-7).
+        for (l in leaves(onlyPending = false).filter { it.decision == att.core.LeaveDecision.APPROVED }) applyLeave(l)
     }
 
     /** Records a beacon check-in; never overwrites an existing record. */
@@ -274,8 +391,14 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
                JOIN session s ON s.id = a.session_id WHERE s.course_id = ?""", arrayOf(courseId.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                val code = when (c.getString(2)) { "present" -> "P"; "late" -> "L"; else -> "A" }
-                marks[c.getLong(0) to c.getLong(1)] = if (c.getString(3) == "manual") "$code*" else code
+                val method = c.getString(3)
+                val code = when (c.getString(2)) {
+                    "present" -> if (method == "leave") "G" else "P"
+                    "late" -> "L"
+                    "excused" -> "E"
+                    else -> "A"
+                }
+                marks[c.getLong(0) to c.getLong(1)] = if (method == "manual") "$code*" else code
             }
         }
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
@@ -284,13 +407,119 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 1) {
             .append('\n')
         for (r in roster) {
             val cells = sessions.map { marks[it.id to r.student.id] ?: "" }
-            val held = cells.count { it.isNotEmpty() }
-            val attended = cells.count { it.startsWith("P") || it.startsWith("L") }
+            val held = cells.count { it.isNotEmpty() && !it.startsWith("E") }
+            val attended = cells.count { it.startsWith("P") || it.startsWith("L") || it.startsWith("G") }
             val pct = if (held == 0) "" else String.format(java.util.Locale.US, "%.0f", 100.0 * attended / held)
             sb.append(att.core.Csv.row(r.student.collegeId, r.student.name, *cells.toTypedArray(), pct)).append('\n')
         }
-        sb.append("# P present, L late, A absent, * marked by hand\n")
+        sb.append("# P present, L late, A absent, E excused (leave, not counted), G attendance granted (leave), * marked by hand\n")
         return sb.toString()
+    }
+
+    // ---- leave requests (LV-1 to LV-14) ----
+
+    /** Beacon secret and signing key of the student's active phone, or null. */
+    fun activePhone(studentId: Long): Pair<ByteArray, ByteArray>? = readableDatabase.rawQuery(
+        """SELECT beacon_secret, sign_pub FROM registration WHERE student_id = ? AND approved = 1 AND revoked_at IS NULL
+           ORDER BY id DESC LIMIT 1""", arrayOf(studentId.toString())
+    ).use { if (it.moveToFirst()) it.getBlob(0) to it.getBlob(1) else null }
+
+    fun student(id: Long): Student? = readableDatabase.rawQuery(
+        "SELECT id, college_id, name FROM student WHERE id = ?", arrayOf(id.toString())
+    ).use { c -> c.map { Student(it.getLong(0), it.getString(1), it.getString(2)) }.firstOrNull() }
+
+    /** Saves a request; a repeat of the same request is ignored. Returns true if it was new. */
+    fun addLeave(studentId: Long, r: att.core.LeaveRequest, byTeacher: Boolean = false): Boolean {
+        val id = writableDatabase.insertWithOnConflict("leave_request", null, ContentValues().apply {
+            put("request_id", r.requestId); put("student_id", studentId); put("leave_type", r.type)
+            put("from_day", r.fromDay); put("to_day", r.toDay); put("session_tag", r.sessionTag)
+            put("course_name", r.courseName); put("reason", r.reason)
+            if (r.photo.isNotEmpty()) put("certificate", r.photo)
+            put("received_at", System.currentTimeMillis()); put("by_teacher", if (byTeacher) 1 else 0)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        if (id != -1L) audit("leave_received", "student=$studentId request=${r.requestId} type=${r.type} by_teacher=$byTeacher")
+        return id != -1L
+    }
+
+    private val leaveSelect = """SELECT l.id, l.request_id, s.id, s.college_id, s.name, l.leave_type, l.from_day, l.to_day,
+        l.session_tag, l.course_name, l.reason, l.certificate IS NOT NULL, l.received_at, l.decision, l.counts_as,
+        l.comment, l.by_teacher FROM leave_request l JOIN student s ON s.id = l.student_id"""
+
+    private fun leaveOf(it: Cursor) = LeaveRow(it.getLong(0), it.getLong(1), Student(it.getLong(2), it.getString(3), it.getString(4)),
+        it.getString(5), it.getInt(6), it.getInt(7), it.getInt(8), it.getString(9), it.getString(10), it.getInt(11) == 1,
+        it.getLong(12), it.getInt(13), it.getInt(14), it.getString(15), it.getInt(16) == 1)
+
+    fun leaves(onlyPending: Boolean): List<LeaveRow> = readableDatabase.rawQuery(
+        leaveSelect + (if (onlyPending) " WHERE l.decision IN (0, 3)" else "") + " ORDER BY l.received_at DESC", null
+    ).use { c -> c.map { leaveOf(it) } }
+
+    fun leave(id: Long): LeaveRow? = readableDatabase.rawQuery("$leaveSelect WHERE l.id = ?", arrayOf(id.toString()))
+        .use { c -> c.map { leaveOf(it) }.firstOrNull() }
+
+    fun leavePhoto(id: Long): ByteArray? = readableDatabase.rawQuery(
+        "SELECT certificate FROM leave_request WHERE id = ?", arrayOf(id.toString())
+    ).use { if (it.moveToFirst() && !it.isNull(0)) it.getBlob(0) else null }
+
+    /** Decisions the student's phone should learn about (LV-10). */
+    fun decisionsFor(studentId: Long): List<att.core.LeaveDecision> = readableDatabase.rawQuery(
+        """SELECT request_id, decision, counts_as, comment FROM leave_request
+           WHERE student_id = ? AND by_teacher = 0 ORDER BY received_at DESC LIMIT 100""", arrayOf(studentId.toString())
+    ).use { c -> c.map { att.core.LeaveDecision(it.getLong(0), it.getInt(1), it.getInt(2), it.getString(3)) } }
+
+    /** Sessions in [courseId] where the student was granted attendance through leave (LV-8). */
+    fun grantedCount(courseId: Long, studentId: Long): Int = readableDatabase.rawQuery(
+        """SELECT COUNT(*) FROM attendance a JOIN session s ON s.id = a.session_id
+           WHERE s.course_id = ? AND a.student_id = ? AND a.method = 'leave' AND a.status = 'present'""",
+        arrayOf(courseId.toString(), studentId.toString())
+    ).use { it.moveToFirst(); it.getInt(0) }
+
+    fun decide(id: Long, decision: Int, countsAs: Int, comment: String) {
+        writableDatabase.update("leave_request", ContentValues().apply {
+            put("decision", decision); put("counts_as", countsAs); put("comment", comment)
+            put("decided_at", System.currentTimeMillis())
+        }, "id = ?", arrayOf(id.toString()))
+        audit("leave_decided", "leave=$id decision=$decision counts_as=$countsAs")
+        leave(id)?.let { applyLeave(it) }
+    }
+
+    /** The sessions an approved request covers, and the courses they belong to. */
+    fun coveredSessions(l: LeaveRow): List<Pair<Long, Long>> {
+        if (l.sessionTag != 0) {
+            return readableDatabase.rawQuery("SELECT id, course_id FROM session WHERE tag = ?", arrayOf(l.sessionTag.toString()))
+                .use { c -> c.map { it.getLong(0) to it.getLong(1) } }
+        }
+        val zone = java.time.ZoneId.systemDefault()
+        val rows = readableDatabase.rawQuery(
+            """SELECT s.id, s.course_id, s.started_at, c.name FROM session s
+               JOIN enrollment e ON e.course_id = s.course_id AND e.student_id = ?
+               JOIN course c ON c.id = s.course_id""", arrayOf(l.student.id.toString())
+        ).use { c -> c.map { listOf(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3)) } }
+        val named = l.courseName.isNotBlank() && rows.any { it[3] == l.courseName }
+        return rows.filter {
+            val day = java.time.Instant.ofEpochMilli(it[2] as Long).atZone(zone).toLocalDate().toEpochDay()
+            day in l.fromDay..l.toDay && (!named || it[3] == l.courseName)
+        }.map { (it[0] as Long) to (it[1] as Long) }
+    }
+
+    /**
+     * Writes an approved request into attendance: excused (left out of the percentage) or
+     * attendance granted (counted present). A beacon check-in on a covered day is kept, except
+     * for a request made during that session (leaving early, LV-9).
+     */
+    fun applyLeave(l: LeaveRow) {
+        if (l.decision != att.core.LeaveDecision.APPROVED) return
+        val status = if (l.countsAs == att.core.LeaveDecision.GRANTED) "present" else "excused"
+        val db = writableDatabase
+        for ((sessionId, _) in coveredSessions(l)) {
+            val existing = db.rawQuery("SELECT status, method FROM attendance WHERE session_id = ? AND student_id = ?",
+                arrayOf(sessionId.toString(), l.student.id.toString())).use { if (it.moveToFirst()) it.getString(0) to it.getString(1) else null }
+            if (l.sessionTag == 0 && existing != null && existing.second == "beacon") continue
+            if (existing != null && existing.second == "leave" && existing.first == status) continue
+            db.insertWithOnConflict("attendance", null, ContentValues().apply {
+                put("session_id", sessionId); put("student_id", l.student.id); put("status", status)
+                put("method", "leave"); put("reason", (if (l.sessionTag != 0) "left early: " else "leave: ") + l.type)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
     // ---- audit log with hash chain (DAT-6, MIT-13) ----

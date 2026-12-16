@@ -9,13 +9,13 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import att.android.DeviceInfo
+import att.android.GattClient
 import att.android.Perms
 import att.android.Scanner
 import att.android.Ui
 import att.android.UltrasoundListener
 import att.core.Derive
 import att.core.EcKeys
-import att.core.Frames
 import att.core.RegistrationRequest
 import att.core.RegistrationResponse
 import att.core.TeacherInfo
@@ -101,7 +101,7 @@ class RegisterActivity : Activity() {
         Thread {
             val client = GattClient(this, device)
             try {
-                client.connect()
+                client.connect(Wire.GATT_SERVICE)
                 val info = TeacherInfo.decode(client.read(Wire.GATT_INFO))
                 main.post { confirmTeacher(client, info) }
             } catch (e: Exception) {
@@ -131,13 +131,8 @@ class RegisterActivity : Activity() {
                     info.registrationSession, Profile.collegeId(this), Profile.name(this), DeviceInfo.model(),
                     signing.public.encoded, ecdh.public.encoded, lastCode, System.currentTimeMillis(),
                 ) { EcKeys.sign(signing.private, it) }
-                for (frame in Frames.split(req.encode(), client.mtu)) client.write(Wire.GATT_REQUEST, frame)
-                var raw = ByteArray(0)
-                for (attempt in 0 until 10) {
-                    raw = client.read(Wire.GATT_RESPONSE)
-                    if (raw.isNotEmpty()) break
-                    Thread.sleep(300)
-                }
+                client.writeMessage(Wire.GATT_REQUEST, req.encode())
+                val raw = client.readWhenReady(Wire.GATT_RESPONSE)
                 client.close()
                 if (raw.isEmpty()) throw java.io.IOException("no answer from the teacher's phone")
                 val resp = RegistrationResponse.decode(raw)

@@ -88,6 +88,22 @@ object Ui {
             .show()
     }
 
+    /** Several choices, all ticked to start with. */
+    fun chooseMany(activity: Activity, title: String, items: List<String>, onOk: (List<Int>) -> Unit) {
+        val checked = BooleanArray(items.size) { true }
+        AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setMultiChoiceItems(items.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("OK") { _, _ -> onOk(items.indices.filter { checked[it] }) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    fun pickDate(activity: Activity, initial: java.time.LocalDate, onPick: (java.time.LocalDate) -> Unit) {
+        android.app.DatePickerDialog(activity, { _, y, m, d -> onPick(java.time.LocalDate.of(y, m + 1, d)) },
+            initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+    }
+
     fun choose(activity: Activity, title: String, items: List<String>, onPick: (Int) -> Unit) {
         AlertDialog.Builder(activity)
             .setTitle(title)

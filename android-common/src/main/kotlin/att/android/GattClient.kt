@@ -1,4 +1,4 @@
-package att.student
+package att.android
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -9,7 +9,6 @@ import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
-import att.core.Wire
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
@@ -65,7 +64,8 @@ class GattClient(private val ctx: Context, private val device: BluetoothDevice) 
         }
     }
 
-    fun connect() {
+    /** Connects, raises the MTU and finds [serviceUuid]. */
+    fun connect(serviceUuid: UUID) {
         gatt = device.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE)
         val e = await<Event.Conn>(15_000)
         if (e.state != BluetoothProfile.STATE_CONNECTED) throw IOException("could not connect (status ${e.status})")
@@ -76,7 +76,7 @@ class GattClient(private val ctx: Context, private val device: BluetoothDevice) 
         }
         if (!g.discoverServices()) throw IOException("could not start service discovery")
         await<Event.Discovered>(10_000)
-        service = g.getService(Wire.GATT_SERVICE) ?: throw IOException("this is not a teacher's registration session")
+        service = g.getService(serviceUuid) ?: throw IOException("the other phone is not offering this service")
     }
 
     fun read(uuid: UUID): ByteArray {
@@ -103,6 +103,21 @@ class GattClient(private val ctx: Context, private val device: BluetoothDevice) 
         if (!ok) throw IOException("write refused")
         val e = await<Event.Write>(10_000)
         if (e.status != BluetoothGatt.GATT_SUCCESS) throw IOException("write failed (status ${e.status})")
+    }
+
+    /** Writes a whole message in frames (see att.core.Frames). */
+    fun writeMessage(uuid: UUID, message: ByteArray) {
+        for (frame in att.core.Frames.split(message, mtu)) write(uuid, frame)
+    }
+
+    /** Reads until the other side has something, up to [attempts] tries. */
+    fun readWhenReady(uuid: UUID, attempts: Int = 10, pauseMs: Long = 300): ByteArray {
+        repeat(attempts) {
+            val v = read(uuid)
+            if (v.isNotEmpty()) return v
+            Thread.sleep(pauseMs)
+        }
+        return ByteArray(0)
     }
 
     fun close() {

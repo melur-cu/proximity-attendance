@@ -53,6 +53,8 @@ class AttendanceActivity : Activity() {
     private var marks: Map<Long, String> = emptyMap()
 
     private lateinit var header: TextView
+    private val inboxChanged: () -> Unit = { refresh() }
+    private var inboxHeld = false
     private lateinit var list: LinearLayout
 
     private val tick = object : Runnable {
@@ -81,6 +83,7 @@ class AttendanceActivity : Activity() {
         db = Db(this)
         courseId = intent.getLongExtra(CourseActivity.EXTRA_COURSE, 0)
         course = db.course(courseId) ?: return finish()
+        if (course.archived) return finish()
         call = Advertiser(this)
         scanner = Scanner(this, Wire.BEACON_PREFIX) { uuid, rssi, now, _ -> onBeacon(uuid, rssi, now) }
 
@@ -92,6 +95,9 @@ class AttendanceActivity : Activity() {
         row.addView(Ui.button(this, "End session") { end() }, Ui.weighted())
         row.addView(Ui.button(this, "Headcount") { headcount() }, Ui.weighted())
         col.addView(row)
+        col.addView(Ui.button(this, "Leave requests") {
+            startActivity(android.content.Intent(this, LeaveReviewActivity::class.java))
+        })
         col.addView(Ui.text(this, 12f).apply { text = "Tap a student to mark by hand." })
         list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
         col.addView(list)
@@ -129,6 +135,8 @@ class AttendanceActivity : Activity() {
         player.start()
         call.start(Wire.call(Wire.Call(Teacher.tag(this), sessionTag, 0, 0, board.bits(0, 0))))
         scanner.start()
+        LeaveInbox.acquire(this, inboxChanged)
+        inboxHeld = true
         main.post(tick)
         main.post(uiTick)
     }
@@ -164,7 +172,8 @@ class AttendanceActivity : Activity() {
         header.text = (if (running) "Running ${elapsed / 60}:${String.format("%02d", elapsed % 60)}" else "Ended") +
             "\nPresent $present · Late $late · Not yet ${roster.size - present - late} of ${roster.size}" +
             (if (noPhone > 0) "\n$noPhone have no approved phone: mark them by hand" else "") +
-            "\nCall signal: ${call.status} · Sound: ${player.error ?: "playing"} · Unknown beacons: $unknownBeacons"
+            "\nCall signal: ${call.status} · Sound: ${player.error ?: "playing"} · Unknown beacons: $unknownBeacons" +
+            "\nLeave inbox: ${LeaveInbox.status} · waiting: ${db.leaves(onlyPending = true).size}"
         list.removeAllViews()
         val order = roster.sortedWith(compareBy({ marks[it.student.id] != null }, { it.student.name }))
         for (e in order) {
@@ -210,6 +219,8 @@ class AttendanceActivity : Activity() {
             scanner.stop()
             call.stop()
             player.stop()
+            if (inboxHeld) LeaveInbox.release(inboxChanged)
+            inboxHeld = false
             db.endSession(sessionId, courseId)
             refresh()
         }

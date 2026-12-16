@@ -26,5 +26,8 @@
         <activity android:name=".CourseActivity" android:exported="false" android:label="Course register" />
         <activity android:name=".RegistrationActivity" android:exported="false" android:label="Register phones" />
         <activity android:name=".AttendanceActivity" android:exported="false" android:label="Attendance" />
+        <activity android:name=".LeaveReviewActivity" android:exported="false" android:label="Leave requests" />
+        <activity android:name=".ShareSendActivity" android:exported="false" android:label="Share a student list" />
+        <activity android:name=".ShareReceiveActivity" android:exported="false" android:label="Receive a student list" />
     </application>
 </manifest>

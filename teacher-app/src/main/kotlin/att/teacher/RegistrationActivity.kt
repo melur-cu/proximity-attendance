@@ -8,6 +8,7 @@ import android.view.WindowManager
 import android.widget.TextView
 import att.android.Advertiser
 import att.android.DeviceInfo
+import att.android.GattServer
 import att.android.Perms
 import att.android.Ui
 import att.android.UltrasoundPlayer
@@ -33,7 +34,8 @@ class RegistrationActivity : Activity() {
     private val schedule = CodeSchedule(5000)
     private val player = UltrasoundPlayer(schedule)
     private lateinit var advertiser: Advertiser
-    private var server: RegistrationServer? = null
+    private var server: GattServer? = null
+    private val responses = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     private var sessionTag = 0
     private val events = ArrayList<String>()
 
@@ -54,6 +56,7 @@ class RegistrationActivity : Activity() {
         courseId = intent.getLongExtra(CourseActivity.EXTRA_COURSE, 0)
         advertiser = Advertiser(this, connectable = true)
         val course = db.course(courseId) ?: return finish()
+        if (course.archived) return finish()
 
         val col = Ui.column(this)
         col.addView(Ui.text(this, 20f, bold = true).apply { text = "Register phones: ${course.name}" })
@@ -98,9 +101,24 @@ class RegistrationActivity : Activity() {
         sessionTag = EcKeys.randomInt()
         schedule.start(System.currentTimeMillis())
         val info = TeacherInfo(Teacher.tag(this), Teacher.name(this), course.name, sessionTag)
-        server = RegistrationServer(this, info, ::handle) { msg -> main.post { log(msg) } }.also {
-            if (!it.start()) log("Could not open the Bluetooth server.")
-        }
+        server = GattServer(this, Wire.GATT_SERVICE,
+            readers = mapOf(
+                Wire.GATT_INFO to { _: String -> info.encode() },
+                Wire.GATT_RESPONSE to { address: String -> responses[address] },
+            ),
+            writers = mapOf(
+                Wire.GATT_REQUEST to { address: String, message: ByteArray ->
+                    val response = try {
+                        handle(RegistrationRequest.decode(message))
+                    } catch (e: Exception) {
+                        main.post { log("Bad request from a phone: ${e.message}") }
+                        RegistrationResponse(RegistrationResponse.ERROR, "Request could not be read", info.teacherTag,
+                            info.teacherName, info.registerName, -1, ByteArray(0))
+                    }
+                    responses[address] = response.encode()
+                },
+            ),
+        ).also { if (!it.start()) log("Could not open the Bluetooth server.") }
         advertiser.start(Wire.registrationOpen(Wire.RegistrationOpen(info.teacherTag, sessionTag)))
         player.start()
         db.audit("registration_session_started", "course=$courseId")

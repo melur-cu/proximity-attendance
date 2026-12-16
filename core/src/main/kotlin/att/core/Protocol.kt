@@ -24,23 +24,40 @@ import javax.crypto.KeyAgreement
  *   A7 73  student beacon      [A7 73][14-byte beacon tag]
  *   A7 74  teacher call signal [A7 74][teacher tag 4][session 4][epoch 1][page 1][ack bits 4]
  *   A7 75  registration open   [A7 75][teacher tag 4][registration session 4][zeros 6]
+ *   A7 76  leave inbox open    [A7 76][teacher tag 4][zeros 10]
+ *   A7 77  list share open     [A7 77][teacher tag 4][share session 4][zeros 6]
  */
 object Wire {
     const val MAGIC: Byte = 0xA7.toByte()
     const val BEACON: Byte = 0x73
     const val CALL: Byte = 0x74
     const val REGISTRATION: Byte = 0x75
+    const val INBOX: Byte = 0x76
+    const val SHARE: Byte = 0x77
 
     val PREFIX_MASK: UUID = UUID.fromString("ffff0000-0000-0000-0000-000000000000")
     val BEACON_PREFIX: UUID = UUID.fromString("a7730000-0000-0000-0000-000000000000")
     val CALL_PREFIX: UUID = UUID.fromString("a7740000-0000-0000-0000-000000000000")
     val REGISTRATION_PREFIX: UUID = UUID.fromString("a7750000-0000-0000-0000-000000000000")
+    val INBOX_PREFIX: UUID = UUID.fromString("a7760000-0000-0000-0000-000000000000")
+    val SHARE_PREFIX: UUID = UUID.fromString("a7770000-0000-0000-0000-000000000000")
 
     /** GATT service run by the teacher phone during a registration session. */
     val GATT_SERVICE: UUID = UUID.fromString("a7751000-4c41-4253-8000-000000000001")
     val GATT_INFO: UUID = UUID.fromString("a7751001-4c41-4253-8000-000000000001")
     val GATT_REQUEST: UUID = UUID.fromString("a7751002-4c41-4253-8000-000000000001")
     val GATT_RESPONSE: UUID = UUID.fromString("a7751003-4c41-4253-8000-000000000001")
+
+    /** Leave inbox (LV-5, LV-10): students write requests, then read their decisions. */
+    val INBOX_SERVICE: UUID = UUID.fromString("a7761000-4c41-4253-8000-000000000001")
+    val INBOX_WRITE: UUID = UUID.fromString("a7761002-4c41-4253-8000-000000000001")
+    val INBOX_READ: UUID = UUID.fromString("a7761003-4c41-4253-8000-000000000001")
+
+    /** Teacher-to-teacher list sharing (SHR-1 to SHR-5). */
+    val SHARE_SERVICE: UUID = UUID.fromString("a7771000-4c41-4253-8000-000000000001")
+    val SHARE_INFO: UUID = UUID.fromString("a7771001-4c41-4253-8000-000000000001")
+    val SHARE_WRITE: UUID = UUID.fromString("a7771002-4c41-4253-8000-000000000001")
+    val SHARE_READ: UUID = UUID.fromString("a7771003-4c41-4253-8000-000000000001")
 
     /** Students per acknowledgement page and the number of pages a call can address. */
     const val ACK_BITS = 32
@@ -82,6 +99,19 @@ object Wire {
         val b = ByteBuffer.wrap(bytes(u))
         if (b.get(0) != MAGIC || b.get(1) != REGISTRATION) return null
         return RegistrationOpen(b.getInt(2), b.getInt(6))
+    }
+
+    /** [kind][teacher tag][extra] advert used by the inbox and share sessions. */
+    fun open(kind: Byte, teacherTag: Int, extra: Int = 0): UUID {
+        val b = ByteBuffer.allocate(16).put(MAGIC).put(kind).putInt(teacherTag).putInt(extra)
+        return UUID(b.getLong(0), b.getLong(8))
+    }
+
+    /** Returns (teacher tag, extra) if [u] is an advert of [kind]. */
+    fun parseOpen(kind: Byte, u: UUID): Pair<Int, Int>? {
+        val b = ByteBuffer.wrap(bytes(u))
+        if (b.get(0) != MAGIC || b.get(1) != kind) return null
+        return b.getInt(2) to b.getInt(6)
     }
 
     fun bytes(u: UUID): ByteArray =
