@@ -1,15 +1,16 @@
 package att.student
 
-import android.app.Activity
 import android.bluetooth.BluetoothDevice
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.setAppContent
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.widget.LinearLayout
-import android.widget.TextView
 import att.android.Perms
 import att.android.Scanner
 import att.android.Ui
@@ -23,13 +24,15 @@ import java.time.LocalDate
  * Leave requests (LV-1 to LV-5, LV-10): write a request, see its status, and send waiting
  * requests or collect decisions when the teacher's phone is nearby.
  */
-class LeavesActivity : Activity() {
+class LeavesActivity : ComponentActivity() {
 
     private class Draft(val teacher: TeacherLink, val course: String, val type: String, val from: LocalDate, val to: LocalDate, val reason: String)
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private val ui = mutableStateOf(LeavesUi(null, emptyList()))
+    private var statusText: String?
+        get() = ui.value.status
+        set(v) { ui.value = ui.value.copy(status = v) }
     private var draft: Draft? = null
 
     private var scanner: Scanner? = null
@@ -39,15 +42,7 @@ class LeavesActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Leave" })
-        col.addView(Ui.button(this, "+ Apply for leave") { start() })
-        col.addView(Ui.button(this, "Send and check decisions now") { exchange() })
-        status = Ui.text(this, 14f)
-        col.addView(status)
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        Ui.screen(this, col)
+        setAppContent { LeavesScreen(ui.value, onBack = { finish() }, onApply = { start() }, onSend = { exchange() }) }
     }
 
     override fun onResume() {
@@ -61,17 +56,21 @@ class LeavesActivity : Activity() {
     }
 
     private fun refresh() {
-        list.removeAllViews()
-        val items = Leaves.all(this)
-        if (items.isEmpty()) list.addView(Ui.text(this, 14f).apply { text = "No leave requests yet." })
-        for (x in items) {
-            val days = if (x.sessionTag != 0) "left a session early" else
+        val items = Leaves.all(this).map { x ->
+            val days = if (x.sessionTag != 0) "Left a session early" else
                 if (x.fromDay == x.toDay) LocalDate.ofEpochDay(x.fromDay.toLong()).toString()
                 else "${LocalDate.ofEpochDay(x.fromDay.toLong())} to ${LocalDate.ofEpochDay(x.toDay.toLong())}"
-            list.addView(Ui.text(this, 14f).apply {
-                text = "${x.type} · $days · ${x.teacherName}${if (x.course.isNotBlank()) ", " + x.course else ""}\n  ${x.statusText()}"
-            })
+            val mark = when {
+                !x.delivered -> Mark.NONE
+                x.decision == LeaveDecision.APPROVED && x.countsAs == LeaveDecision.GRANTED -> Mark.GRANTED
+                x.decision == LeaveDecision.APPROVED -> Mark.EXCUSED
+                x.decision == LeaveDecision.REJECTED -> Mark.ABSENT
+                x.decision == LeaveDecision.NEEDS_DOCUMENT -> Mark.WARN
+                else -> Mark.WAITING
+            }
+            Row(x.id, "${x.type}, $days", "${x.teacherName}${if (x.course.isNotBlank()) ", " + x.course else ""}\n${x.statusText()}", mark)
         }
+        ui.value = ui.value.copy(items = items)
     }
 
     // ---- writing a request: a short series of questions ----
@@ -79,7 +78,7 @@ class LeavesActivity : Activity() {
     private fun start() {
         val teachers = Teachers.all(this)
         if (teachers.isEmpty()) {
-            status.text = "Register with your teacher first."
+            statusText = "Register with your teacher first."
             return
         }
         Ui.choose(this, "Which teacher?", teachers.map { it.name }) { ti ->
@@ -91,7 +90,7 @@ class LeavesActivity : Activity() {
                     val today = LocalDate.now()
                     Ui.pickDate(this, today) { from ->
                         if (from.isBefore(today.minusDays(MAX_DAYS_LATE))) {
-                            status.text = "Leave must be asked for within $MAX_DAYS_LATE days. Speak to your teacher."
+                            statusText = "Leave must be asked for within $MAX_DAYS_LATE days. Speak to your teacher."
                             return@pickDate
                         }
                         Ui.pickDate(this, from) { to0 ->
@@ -127,7 +126,7 @@ class LeavesActivity : Activity() {
             val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
             File(filesDir, "leave-${System.currentTimeMillis()}.jpg").also { it.writeBytes(shrink(bytes)) }
         } catch (e: Exception) {
-            status.text = "Could not read the photo: ${e.message}"
+            statusText = "Could not read the photo: ${e.message}"
             null
         }
         save(file)
@@ -155,7 +154,7 @@ class LeavesActivity : Activity() {
             d.from.toEpochDay().toInt(), d.to.toEpochDay().toInt(), 0, d.reason, photo?.absolutePath ?: "",
             delivered = false, decision = LeaveDecision.PENDING, countsAs = LeaveDecision.NONE, comment = "", createdAt = System.currentTimeMillis(),
         ))
-        status.text = "Saved. It is sent automatically the next time you check in, or tap \"Send and check decisions now\" near your teacher."
+        statusText = "Saved. It is sent automatically the next time you check in, or tap \"Send and check decisions now\" near your teacher."
         refresh()
     }
 
@@ -164,7 +163,7 @@ class LeavesActivity : Activity() {
     private fun exchange() {
         val p = Perms.problems(this, mic = false)
         if (p.isNotEmpty()) {
-            status.text = p.joinToString("\n")
+            statusText = p.joinToString("\n")
             Perms.request(this, mic = true)
             return
         }
@@ -172,11 +171,11 @@ class LeavesActivity : Activity() {
             try {
                 secrets = Vault.read(this)
             } catch (e: Exception) {
-                status.text = e.message
+                statusText = e.message
                 return@confirm
             }
             done.clear()
-            status.text = "Looking for your teacher's phone… It must be taking attendance or have Leave requests open."
+            statusText = "Looking for your teacher's phone… It must be taking attendance or have Leave requests open."
             scanner = Scanner(this, Wire.INBOX_PREFIX) { uuid, _, _, result ->
                 Wire.parseOpen(Wire.INBOX, uuid)?.let { (tag, _) ->
                     if (tag in secrets && tag !in inboxes && tag !in done) {
@@ -187,9 +186,9 @@ class LeavesActivity : Activity() {
             }.also { it.start() }
             main.postDelayed({
                 stopScan()
-                if (done.isEmpty()) status.text = "No teacher's phone found nearby. Try again in class."
+                if (done.isEmpty()) statusText = "No teacher's phone found nearby. Try again in class."
             }, 30_000)
-        }, onFail = { status.text = "Not confirmed: $it" })
+        }, onFail = { statusText = "Not confirmed: $it" })
     }
 
     private fun send(tag: Int, device: BluetoothDevice) {
@@ -205,7 +204,7 @@ class LeavesActivity : Activity() {
             }
             main.post {
                 if (msg.contains("decisions received")) done += tag
-                status.text = msg
+                statusText = msg
                 refresh()
             }
         }.start()

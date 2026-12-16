@@ -1,13 +1,14 @@
 package att.student
 
-import android.app.Activity
 import android.bluetooth.BluetoothDevice
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.Mark
+import att.android.ui.setAppContent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import att.android.DeviceInfo
 import att.android.GattClient
 import att.android.Perms
@@ -26,7 +27,7 @@ import att.core.Wire
  * registration session over Bluetooth, hears the classroom sound as proof of being in the
  * room, sends a signed request, and stores the beacon secret after the student confirms.
  */
-class RegisterActivity : Activity() {
+class RegisterActivity : ComponentActivity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var scanner: Scanner
@@ -35,8 +36,7 @@ class RegisterActivity : Activity() {
     @Volatile private var lastCode = 0
     @Volatile private var busy = false
 
-    private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private val ui = mutableStateOf(RegisterUi("Looking for your teacher.", true, null, emptyList()))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,26 +51,18 @@ class RegisterActivity : Activity() {
         listener = UltrasoundListener(DeviceInfo.supportsUnprocessedMic(this),
             onFrame = { f, _ -> lastCode = f.payload }, onLevel = { })
 
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 20f, bold = true).apply { text = "Register with a teacher" })
-        col.addView(Ui.text(this, 14f).apply {
-            text = "Your teacher must have \"Register phones\" open. Stay in the classroom with this screen open."
-        })
-        status = Ui.text(this, 14f)
-        col.addView(status)
-        list = Ui.column(this).apply { setPadding(0, 0, 0, 0) }
-        col.addView(list)
-        Ui.screen(this, col)
+        setAppContent { RegisterScreen(ui.value, onBack = { finish() }, onTeacher = { tag -> found[tag.toInt()]?.let { register(it.first) } }) }
     }
 
     override fun onResume() {
         super.onResume()
         val p = Perms.problems(this, mic = true)
         if (p.isNotEmpty()) {
-            status.text = p.joinToString("\n")
+            ui.value = ui.value.copy(problem = p.joinToString("\n"), busy = false)
             Perms.request(this, mic = true)
             return
         }
+        ui.value = ui.value.copy(problem = null)
         scanner.start()
         listener.start()
         refresh()
@@ -82,22 +74,26 @@ class RegisterActivity : Activity() {
         super.onPause()
     }
 
+    private fun say(text: String, working: Boolean) {
+        ui.value = ui.value.copy(status = text, busy = working)
+    }
+
     private fun refresh() {
         if (busy) return
-        status.text = if (found.isEmpty()) "Looking for your teacher…" else "Tap your teacher:"
-        list.removeAllViews()
-        for ((tag, pair) in found) {
-            list.addView(Ui.button(this, "Teacher ${att.core.BeaconFormat.hex(tag)} (signal ${pair.second} dBm)") {
-                register(pair.first)
-            })
-        }
+        ui.value = ui.value.copy(
+            status = if (found.isEmpty()) "Looking for your teacher." else "Tap your teacher's phone.",
+            busy = found.isEmpty(),
+            teachers = found.map { (tag, pair) ->
+                Row(tag.toLong(), "Teacher phone ${att.core.BeaconFormat.hex(tag)}", "Signal ${pair.second} dBm. The name appears when you tap.", Mark.WAITING)
+            },
+        )
     }
 
     private fun register(device: BluetoothDevice) {
         if (busy) return
         busy = true
-        status.text = "Connecting…"
-        list.removeAllViews()
+        ui.value = ui.value.copy(teachers = emptyList())
+        say("Connecting to the teacher's phone.", true)
         Thread {
             val client = GattClient(this, device)
             try {
@@ -122,7 +118,7 @@ class RegisterActivity : Activity() {
     }
 
     private fun send(client: GattClient, info: TeacherInfo) {
-        status.text = "Sending…" + if (lastCode == 0) " (classroom sound not heard yet)" else ""
+        say("Sending your registration." + if (lastCode == 0) " The classroom sound has not been heard yet." else "", true)
         Thread {
             try {
                 val signing = SigningKey.get()
@@ -171,12 +167,12 @@ class RegisterActivity : Activity() {
     private fun done(message: String) {
         busy = false
         Ui.confirm(this, "Registered", message) { finish() }
-        status.text = message
+        say(message, false)
     }
 
     private fun failed(message: String) {
         busy = false
-        status.text = message
+        say(message, false)
         main.postDelayed({ refresh() }, 4000)
     }
 }

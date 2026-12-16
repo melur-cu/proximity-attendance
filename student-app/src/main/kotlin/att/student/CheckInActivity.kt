@@ -1,11 +1,14 @@
 package att.student
 
-import android.app.Activity
 import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import att.android.ui.RingState
+import att.android.ui.Tone
+import att.android.ui.setAppContent
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.TextView
 import att.android.Advertiser
 import att.android.DeviceInfo
 import att.android.Perms
@@ -24,7 +27,7 @@ import java.util.Locale
  * listens for the teacher's call signal and ultrasound code, answers with a beacon only the
  * teacher can recognise, and stops when the teacher's signal confirms the student.
  */
-class CheckInActivity : Activity() {
+class CheckInActivity : ComponentActivity() {
 
     private class CallSeen(val call: Wire.Call, val rssi: Int, val at: Long)
 
@@ -34,8 +37,7 @@ class CheckInActivity : Activity() {
     @Volatile private var exchanging = false
     private var confirmedSession = 0
     private var confirmedTeacher = 0
-    private lateinit var leaveLine: TextView
-    private lateinit var leaveEarly: android.widget.Button
+    private val ui = mutableStateOf(CheckInUi(RingState.WAITING, "Check in", emptyList(), emptyList(), null, false))
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var scanner: Scanner
@@ -51,8 +53,17 @@ class CheckInActivity : Activity() {
     private var confirmed = false
     private var running = false
 
-    private lateinit var big: TextView
-    private lateinit var detail: TextView
+
+    /** Shows a message under the ring; [ring] stays as it is unless given. */
+    private fun show(headline: String? = null, lines: List<String>? = null, ring: RingState? = null, notice: Pair<String, Tone>? = null) {
+        val u = ui.value
+        ui.value = u.copy(
+            headline = headline ?: u.headline,
+            lines = lines ?: u.lines,
+            ring = ring ?: u.ring,
+            notices = if (notice != null) listOf(notice) else u.notices,
+        )
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -80,18 +91,7 @@ class CheckInActivity : Activity() {
         listener = UltrasoundListener(DeviceInfo.supportsUnprocessedMic(this),
             onFrame = { f, now -> lastCode = f.payload; lastCodeAt = now }, onLevel = { })
 
-        val col = Ui.column(this)
-        big = Ui.text(this, 24f, bold = true).apply { text = "Check in" }
-        col.addView(big)
-        detail = Ui.text(this, 15f)
-        col.addView(detail)
-        leaveLine = Ui.text(this, 13f)
-        col.addView(leaveLine)
-        leaveEarly = Ui.button(this, "Leave this session early") { leaveEarly() }
-        leaveEarly.visibility = android.view.View.GONE
-        col.addView(leaveEarly)
-        col.addView(Ui.button(this, "Close") { finish() })
-        Ui.screen(this, col)
+        setAppContent { CheckInScreen(ui.value, onClose = { finish() }, onLeaveEarly = { leaveEarly() }) }
         unlock()
     }
 
@@ -109,16 +109,17 @@ class CheckInActivity : Activity() {
     private fun unlock() {
         val problems = Perms.problems(this, mic = true)
         if (problems.isNotEmpty()) {
-            detail.text = problems.joinToString("\n")
+            show(lines = emptyList(), ring = RingState.FAILED, notice = problems.joinToString("\n") to Tone.ERROR)
             Perms.request(this, mic = true)
             return
         }
         if (Teachers.all(this).isEmpty()) {
-            detail.text = "Register with your teacher first."
+            show("Not registered", emptyList(), RingState.FAILED, "Register with your teacher first, in class." to Tone.WARNING)
             return
         }
         if (!DeviceInfo.canAdvertise(this)) {
-            detail.text = "This phone cannot send the Bluetooth signal needed to check in. Ask your teacher to mark you."
+            show("Can't check in", emptyList(), RingState.FAILED,
+                "This phone cannot send the Bluetooth signal needed to check in. Ask your teacher to mark you." to Tone.ERROR)
             return
         }
         Auth.confirm(this, "Check in", onOk = {
@@ -127,11 +128,11 @@ class CheckInActivity : Activity() {
                 start()
             } catch (e: Vault.Lost) {
                 Teachers.clear(this)
-                detail.text = e.message
+                show("Register again", emptyList(), RingState.FAILED, (e.message ?: "") to Tone.ERROR)
             } catch (e: Exception) {
-                detail.text = "Could not open your registrations: ${e.message}"
+                show("Can't check in", emptyList(), RingState.FAILED, "Could not open your registrations: ${e.message}" to Tone.ERROR)
             }
-        }, onFail = { detail.text = "Not confirmed: $it" })
+        }, onFail = { show("Not confirmed", listOf("Confirm with your fingerprint or face to check in."), RingState.FAILED) })
     }
 
     private fun start() {
@@ -160,11 +161,10 @@ class CheckInActivity : Activity() {
             confirmed = true
             val time = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(now))
             History.add(this, "$time  ${teacher.name}")
-            big.text = "✓ Marked present"
-            detail.text = "${teacher.name} has your attendance. You can close this screen."
+            show("Marked present", listOf("${teacher.name} has your attendance.", time), RingState.DONE)
             confirmedSession = c.sessionId
             confirmedTeacher = c.teacherTag
-            leaveEarly.visibility = android.view.View.VISIBLE
+            ui.value = ui.value.copy(canLeaveEarly = true)
             main.postDelayed({ stop() }, 3000)
         }
     }
@@ -183,20 +183,19 @@ class CheckInActivity : Activity() {
             }
         }
         val teacher = current?.let { Teachers.byTag(this, it.call.teacherTag) }
-        big.text = when {
-            current == null -> "Looking for your teacher…"
-            !heard -> "Listening for the classroom sound…"
-            else -> "Checking in…"
+        val headline = when {
+            current == null -> "Looking for your teacher"
+            !heard -> "Listening for the classroom"
+            else -> "Checking in"
         }
-        detail.text = buildString {
-            if (teacher != null) append("Teacher: ${teacher.name}\n")
-            append("Classroom sound: ").append(if (heard) "heard" else "not yet").append('\n')
-            append("Bluetooth: ").append(advertiser.status).append('\n')
-            append("Keep this screen open near the front of the room if it takes long.")
-        }
+        val lines = ArrayList<String>()
+        if (teacher != null) lines += teacher.name
+        lines += if (heard) "Classroom sound heard" else "Classroom sound not heard yet"
+        if (advertising && advertiser.status != "on") lines += "Bluetooth: ${advertiser.status}"
+        if (now - startedAt > 20_000) lines += "Taking a while? Move nearer the front of the room."
+        show(headline, lines, if (current != null && heard) RingState.WORKING else RingState.WAITING)
         if (now - startedAt > TIMEOUT_MS) {
-            big.text = "Not confirmed"
-            detail.text = "Your teacher's phone did not confirm you. Ask your teacher to mark you by hand."
+            show("Not confirmed", listOf("Your teacher's phone did not confirm you. Ask your teacher to mark you by hand."), RingState.FAILED)
             stop()
         }
     }
@@ -219,7 +218,7 @@ class CheckInActivity : Activity() {
             }
             main.post {
                 exchanging = false
-                leaveLine.text = msg
+                ui.value = ui.value.copy(leaveLine = msg.ifBlank { null })
             }
         }.start()
     }
@@ -233,8 +232,7 @@ class CheckInActivity : Activity() {
                 Leaves.add(this, LeaveItem(Leaves.newId(), teacher.tag, teacher.name, "", LeavesActivity.TYPES[ki],
                     today, today, confirmedSession, reason, "", false, att.core.LeaveDecision.PENDING, att.core.LeaveDecision.NONE,
                     "", System.currentTimeMillis()))
-                leaveEarly.visibility = android.view.View.GONE
-                leaveLine.text = "Sending your request to ${teacher.name}…"
+                ui.value = ui.value.copy(canLeaveEarly = false, leaveLine = "Sending your request to ${teacher.name}.")
                 exchangeLeave(teacher.tag, force = true)
             }
         }

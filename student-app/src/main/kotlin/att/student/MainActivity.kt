@@ -1,50 +1,40 @@
 package att.student
 
-import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import att.android.DeviceInfo
 import att.android.Notify
 import att.android.Perms
 import att.android.Ui
+import att.android.ui.Mark
+import att.android.ui.Tone
+import att.android.ui.setAppContent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Home: the student's details, registered teachers, and the two main actions. */
-class MainActivity : Activity() {
+/** Home: the student's teachers, the check-in action, leave, and confirmed attendance. */
+class MainActivity : ComponentActivity() {
 
-    private lateinit var who: TextView
-    private lateinit var problems: TextView
-    private lateinit var teachers: TextView
-    private lateinit var history: TextView
+    private val ui = mutableStateOf(HomeUi("", emptyList(), emptyList(), emptyList(), 0))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notify.ensureChannel(this, CHANNEL, "Attendance")
-        val col = Ui.column(this)
-        col.addView(Ui.text(this, 22f, bold = true).apply { text = "Attendance — Student" })
-        who = Ui.text(this, 15f)
-        col.addView(who)
-        problems = Ui.text(this, 14f, bold = true)
-        col.addView(problems)
-        col.addView(Ui.button(this, "Check in now") { startActivity(Intent(this, CheckInActivity::class.java)) })
-        col.addView(Ui.button(this, "Register with a teacher") {
-            if (Profile.collegeId(this).isBlank()) editProfile() else startActivity(Intent(this, RegisterActivity::class.java))
-        })
-        col.addView(Ui.button(this, "Leave requests") { startActivity(Intent(this, LeavesActivity::class.java)) })
-        val row = Ui.row(this)
-        row.addView(Ui.button(this, "My details") { editProfile() }, Ui.weighted())
-        row.addView(Ui.button(this, "Permissions") { Perms.request(this, mic = true) }, Ui.weighted())
-        col.addView(row)
-        col.addView(Ui.text(this, 17f, bold = true).apply { text = "My teachers" })
-        teachers = Ui.text(this, 14f)
-        col.addView(teachers)
-        col.addView(Ui.text(this, 17f, bold = true).apply { text = "Confirmed attendance" })
-        history = Ui.text(this, 13f, mono = true)
-        col.addView(history)
-        Ui.screen(this, col)
+        setAppContent {
+            HomeScreen(
+                ui.value,
+                onCheckIn = { startActivity(Intent(this, CheckInActivity::class.java)) },
+                onRegister = {
+                    if (Profile.collegeId(this).isBlank()) editProfile() else startActivity(Intent(this, RegisterActivity::class.java))
+                },
+                onLeave = { startActivity(Intent(this, LeavesActivity::class.java)) },
+                onDetails = { editProfile() },
+                onPermissions = { Perms.request(this, mic = true) },
+            )
+        }
         Perms.request(this, mic = true)
         if (Profile.collegeId(this).isBlank()) editProfile()
     }
@@ -55,7 +45,7 @@ class MainActivity : Activity() {
         Wake.arm(this)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         refresh()
         Wake.arm(this)
@@ -73,16 +63,22 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val id = Profile.collegeId(this)
-        who.text = if (id.isBlank()) "Set your college ID and name first." else "${Profile.name(this)} · $id"
-        val p = Perms.problems(this, mic = true).toMutableList()
-        if (!DeviceInfo.canAdvertise(this)) p += "This phone cannot send the Bluetooth signal needed to check in. Your teacher will mark you by hand."
-        problems.text = p.joinToString("\n")
+        val notices = ArrayList<Pair<String, Tone>>()
+        if (id.isBlank()) notices += "Add your college ID and name from the menu first." to Tone.WARNING
+        Perms.problems(this, mic = true).forEach { notices += it to Tone.ERROR }
+        if (!DeviceInfo.canAdvertise(this)) notices += "This phone cannot send the Bluetooth signal needed to check in. Your teacher will mark you by hand." to Tone.WARNING
         val fmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-        val list = Teachers.all(this)
-        teachers.text = if (list.isEmpty()) "Not registered with any teacher yet." else list.joinToString("\n") {
-            "${it.name}: ${it.courses.joinToString()} (since ${fmt.format(Date(it.registeredAt))})"
+        val teachers = Teachers.all(this).map {
+            Row(it.tag.toLong(), it.name, it.courses.joinToString() + "\nRegistered ${fmt.format(Date(it.registeredAt))}", Mark.OK)
         }
-        val h = History.lines(this)
-        history.text = if (h.isEmpty()) "None yet." else h.take(30).joinToString("\n")
+        val history = History.lines(this).take(30).mapIndexed { i, line ->
+            val parts = line.split("  ", limit = 2)
+            Row(i.toLong(), parts.getOrElse(1) { line }, parts.getOrNull(0))
+        }
+        val waiting = Leaves.all(this).count { !it.delivered || it.decision == att.core.LeaveDecision.PENDING }
+        ui.value = HomeUi(
+            who = if (id.isBlank()) "Not set up yet" else "${Profile.name(this)}, $id",
+            notices = notices, teachers = teachers, history = history, leaveWaiting = waiting,
+        )
     }
 }
