@@ -57,9 +57,10 @@ class LeavesActivity : ComponentActivity() {
 
     private fun refresh() {
         val items = Leaves.all(this).map { x ->
-            val days = if (x.sessionTag != 0) "Left a session early" else
-                if (x.fromDay == x.toDay) LocalDate.ofEpochDay(x.fromDay.toLong()).toString()
-                else "${LocalDate.ofEpochDay(x.fromDay.toLong())} to ${LocalDate.ofEpochDay(x.toDay.toLong())}"
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.getDefault())
+            val from = LocalDate.ofEpochDay(x.fromDay.toLong()).format(fmt)
+            val to = LocalDate.ofEpochDay(x.toDay.toLong()).format(fmt)
+            val days = if (x.sessionTag != 0) "Left a session early" else if (x.fromDay == x.toDay) from else "$from to $to"
             val mark = when {
                 !x.delivered -> Mark.NONE
                 x.decision == LeaveDecision.APPROVED && x.countsAs == LeaveDecision.GRANTED -> Mark.GRANTED

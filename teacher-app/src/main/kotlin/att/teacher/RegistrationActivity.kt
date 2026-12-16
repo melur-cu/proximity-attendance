@@ -136,7 +136,7 @@ class RegistrationActivity : ComponentActivity() {
         val secret = Derive.beaconSecret(z, ecdh.public.encoded, req.ecdhPublicKey)
         val kind = db.addRegistration(student.id, req.signingPublicKey, secret, req.phoneModel, heardRoom)
         main.post {
-            log("${req.name} (${req.collegeId}) registered" + (if (heardRoom) "" else ", classroom sound NOT heard") +
+            log("${req.name} (${req.collegeId}) registered" + (if (heardRoom) "" else ", classroom sound not heard") +
                 when (kind) {
                     Db.PhoneKind.NEW_PHONE -> ", new phone"
                     Db.PhoneKind.SAME_PHONE -> ", same phone as before (approved)"

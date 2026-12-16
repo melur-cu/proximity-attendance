@@ -3,12 +3,19 @@ package att.student
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import att.android.ui.AppTheme
+import att.android.ui.LocalStill
+import androidx.compose.runtime.CompositionLocalProvider
 import att.android.ui.Mark
 import att.android.ui.RingState
 import att.android.ui.Tone
 import com.android.resources.NightMode
 import org.junit.Rule
 import org.junit.Test
+
+/** Renders a screen in the app theme with animations at their end state. */
+@androidx.compose.runtime.Composable
+private fun Shot(dark: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit) =
+    AppTheme(dark = dark) { CompositionLocalProvider(LocalStill provides true) { content() } }
 
 /** Screenshots of every Student screen with sample data. Run: ./gradlew :student-app:recordPaparazziDebug */
 class ScreensTest {
@@ -30,31 +37,31 @@ class ScreensTest {
         leaveWaiting = 1,
     )
 
-    @Test fun home() = paparazzi.snapshot { AppTheme { HomeScreen(home, {}, {}, {}, {}, {}) } }
+    @Test fun home() = paparazzi.snapshot { Shot { HomeScreen(home, {}, {}, {}, {}, {}) } }
 
     @Test fun homeNew() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             HomeScreen(HomeUi("Not set up yet", listOf("Add your college ID and name from the menu first." to Tone.WARNING),
                 emptyList(), emptyList(), 0), {}, {}, {}, {}, {})
         }
     }
 
     @Test fun register() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             RegisterScreen(RegisterUi("Tap your teacher's phone.", false, null,
                 listOf(Row(1, "Teacher phone 3fa2c19e", "Signal -61 dBm. The name appears when you tap.", Mark.WAITING))), {}, {})
         }
     }
 
     @Test fun checkInWorking() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             CheckInScreen(CheckInUi(RingState.WORKING, "Checking in", listOf("Dr Meera Rao", "Classroom sound heard"),
                 emptyList(), null, false), {}, {})
         }
     }
 
     @Test fun checkInDone() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             CheckInScreen(CheckInUi(RingState.DONE, "Marked present", listOf("Dr Meera Rao has your attendance.", "Wed 13 Jan, 09:31"),
                 emptyList(), "Leave: decisions updated.", true), {}, {})
         }
@@ -63,7 +70,7 @@ class ScreensTest {
     @Test fun checkInDoneDark() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(nightMode = NightMode.NIGHT))
         paparazzi.snapshot {
-            AppTheme(dark = true) {
+            Shot(dark = true) {
                 CheckInScreen(CheckInUi(RingState.DONE, "Marked present", listOf("Dr Meera Rao has your attendance.", "Wed 13 Jan, 09:31"),
                     emptyList(), null, true), {}, {})
             }
@@ -71,18 +78,18 @@ class ScreensTest {
     }
 
     @Test fun checkInFailed() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             CheckInScreen(CheckInUi(RingState.FAILED, "Not confirmed",
                 listOf("Your teacher's phone did not confirm you. Ask your teacher to mark you by hand."), emptyList(), null, false), {}, {})
         }
     }
 
     @Test fun leave() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             LeavesScreen(LeavesUi(null, listOf(
-                Row(1, "Medical, 2027-01-14 to 2027-01-15", "Dr Meera Rao, Physics 101, section A\nWaiting to deliver (open the app near your teacher)", Mark.NONE),
-                Row(2, "Official duty, 2027-01-08", "Prof. Jonali Saikia\nApproved: attendance granted", Mark.GRANTED),
-                Row(3, "Personal, 2027-01-05", "Dr Meera Rao\nRejected: Please speak to me after class", Mark.ABSENT),
+                Row(1, "Medical, 14 Jan to 15 Jan", "Dr Meera Rao, Physics 101, section A\nWaiting to deliver (open the app near your teacher)", Mark.NONE),
+                Row(2, "Official duty, 8 Jan", "Prof. Jonali Saikia\nApproved: attendance granted", Mark.GRANTED),
+                Row(3, "Personal, 5 Jan", "Dr Meera Rao\nRejected: Please speak to me after class", Mark.ABSENT),
             )), {}, {}, {})
         }
     }

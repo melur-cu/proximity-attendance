@@ -295,6 +295,9 @@ fun Tally(count: Int, of: Int, label: String, late: Int = 0, detail: String? = n
     }
 }
 
+/** True in screenshot tests: show the end state of animations instead of their first frame. */
+val LocalStill = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** States of the student's check-in ring. */
 enum class RingState { WAITING, WORKING, DONE, FAILED }
 
@@ -321,7 +324,7 @@ fun CheckRing(state: RingState, label: String, modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse),
     )
     // Previews and screenshot tests show the finished state, since they render one frame.
-    val still = androidx.compose.ui.platform.LocalInspectionMode.current
+    val still = androidx.compose.ui.platform.LocalInspectionMode.current || LocalStill.current
     val fill = remember { Animatable(if (still && state == RingState.DONE) 1f else 0f) }
     val tick = remember { Animatable(if (still && state == RingState.DONE) 1f else 0f) }
     LaunchedEffect(state) {
@@ -344,12 +347,20 @@ fun CheckRing(state: RingState, label: String, modifier: Modifier = Modifier) {
             val r = size.minDimension / 2
             val moving = state == RingState.WAITING || state == RingState.WORKING
             val grow = if (moving && !reduceMotion) pulse else 0f
-            // Outer breathing halo.
-            if (moving) drawCircle(ringColor.copy(alpha = 0.10f + 0.08f * grow), radius = r * (0.86f + 0.12f * grow))
+            // Soft halo outside the ring that breathes while looking or listening.
+            if (moving) drawCircle(ringColor.copy(alpha = 0.10f + 0.10f * grow), radius = r * (0.86f + 0.06f * grow),
+                style = Stroke(width = r * (0.10f + 0.10f * grow)))
             // Ring.
             drawCircle(ringColor, radius = r * 0.78f, style = Stroke(width = 6.dp.toPx()))
             // Ink fill.
             if (fill.value > 0f) drawCircle(doneColor, radius = r * 0.78f * fill.value)
+            // Cross when not confirmed, so the state does not rely on colour alone.
+            if (state == RingState.FAILED) {
+                val d = r * 0.26f
+                val w = 8.dp.toPx()
+                drawLine(ringColor, Offset(center.x - d, center.y - d), Offset(center.x + d, center.y + d), w, StrokeCap.Round)
+                drawLine(ringColor, Offset(center.x + d, center.y - d), Offset(center.x - d, center.y + d), w, StrokeCap.Round)
+            }
             // Tick, drawn in two strokes.
             if (tick.value > 0f) {
                 val a = Offset(center.x - r * 0.30f, center.y + r * 0.02f)

@@ -79,9 +79,10 @@ class LeaveReviewActivity : ComponentActivity() {
     } + (if (l.comment.isNotBlank()) ": ${l.comment}" else "")
 
     private fun range(from: Int, to: Int): String {
-        val f = LocalDate.ofEpochDay(from.toLong())
-        val t = LocalDate.ofEpochDay(to.toLong())
-        return if (from == to) f.toString() else "$f to $t"
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+        val f = LocalDate.ofEpochDay(from.toLong()).format(fmt)
+        val t = LocalDate.ofEpochDay(to.toLong()).format(fmt)
+        return if (from == to) f else "$f to $t"
     }
 
     private fun open(l: LeaveRow) {

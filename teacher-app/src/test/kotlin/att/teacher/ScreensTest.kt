@@ -3,12 +3,19 @@ package att.teacher
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import att.android.ui.AppTheme
+import att.android.ui.LocalStill
+import androidx.compose.runtime.CompositionLocalProvider
 import att.android.ui.Mark
 import att.android.ui.MenuAction
 import att.android.ui.Tone
 import com.android.resources.NightMode
 import org.junit.Rule
 import org.junit.Test
+
+/** Renders a screen in the app theme with animations at their end state. */
+@androidx.compose.runtime.Composable
+private fun Shot(dark: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit) =
+    AppTheme(dark = dark) { CompositionLocalProvider(LocalStill provides true) { content() } }
 
 /** Screenshots of every Teacher screen with sample data. Run: ./gradlew :teacher-app:recordPaparazziDebug */
 class ScreensTest {
@@ -44,14 +51,14 @@ class ScreensTest {
         status = "Signal on, sound playing, unknown beacons 0, leave inbox on", leaveWaiting = 1,
     )
 
-    @Test fun home() = paparazzi.snapshot { AppTheme { HomeScreen(home, {}, {}, {}, {}, {}, {}, {}, {}) } }
+    @Test fun home() = paparazzi.snapshot { Shot { HomeScreen(home, {}, {}, {}, {}, {}, {}, {}, {}) } }
 
     @Test fun homeEmpty() = paparazzi.snapshot {
-        AppTheme { HomeScreen(HomeUi("Dr Meera Rao", listOf("Bluetooth is off. Turn it on."), 0, emptyList()), {}, {}, {}, {}, {}, {}, {}, {}) }
+        Shot { HomeScreen(HomeUi("Dr Meera Rao", listOf("Bluetooth is off. Turn it on."), 0, emptyList()), {}, {}, {}, {}, {}, {}, {}, {}) }
     }
 
     @Test fun course() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             CourseScreen(
                 CourseUi("Physics 101, section A", "Semester 1, 2027", false,
                     students = names.mapIndexed { i, (n, id) ->
@@ -72,7 +79,7 @@ class ScreensTest {
     }
 
     @Test fun registration() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             RegistrationScreen(
                 RegistrationUi("Physics 101, section A", listOf("Bluetooth: on, 3 connected", "Classroom sound: playing"), null,
                     pending = listOf(
@@ -80,35 +87,35 @@ class ScreensTest {
                         Line(2, "Bikash Rongpi (CU-24-0121)", "Redmi Note 12. Phone did not hear the classroom sound", Mark.WARN),
                         Line(3, "Chandni Terang (CU-24-0130)", "Realme C55", Mark.WAITING),
                     ),
-                    events = listOf("Chandni Terang (CU-24-0130) registered", "Bikash Rongpi (CU-24-0121) registered, classroom sound NOT heard")),
+                    events = listOf("Chandni Terang (CU-24-0130) registered", "Bikash Rongpi (CU-24-0121) registered, classroom sound not heard")),
                 {}, {}, {},
             )
         }
     }
 
-    @Test fun attendance() = paparazzi.snapshot { AppTheme { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
+    @Test fun attendance() = paparazzi.snapshot { Shot { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
 
     @Test fun attendanceDark() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(nightMode = NightMode.NIGHT))
-        paparazzi.snapshot { AppTheme(dark = true) { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
+        paparazzi.snapshot { Shot(dark = true) { AttendanceScreen(sampleAttendance(), {}, {}, {}, {}, {}) } }
     }
 
     @Test fun leave() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             LeaveScreen(
                 LeaveUi("Inbox: on",
                     waiting = listOf(
-                        Line(1, "Asha Das", "Medical, 2027-01-14 to 2027-01-15, Physics 101, section A", Mark.WAITING, "Photo"),
+                        Line(1, "Asha Das", "Medical, 14 Jan to 15 Jan, Physics 101, section A", Mark.WAITING, "Photo"),
                         Line(2, "Farhan Ali", "Official duty, Left a session early", Mark.WAITING),
                     ),
-                    decided = listOf(Line(3, "Esther Teronpi", "Personal, 2027-01-08\nApproved, excused", Mark.EXCUSED))),
+                    decided = listOf(Line(3, "Esther Teronpi", "Personal, 8 Jan\nApproved, excused", Mark.EXCUSED))),
                 {}, {},
             )
         }
     }
 
     @Test fun share() = paparazzi.snapshot {
-        AppTheme {
+        Shot {
             ShareScreen(ShareUi("Share list", "Physics 101, section A",
                 "On the other teacher's phone: Teacher app, menu, Receive a student list. Their phone appears below with a code. Send only if both phones show the same code.",
                 "Ready to send 42 students. Waiting for the other phone.", true,
