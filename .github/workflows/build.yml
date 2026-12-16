@@ -38,6 +38,17 @@ jobs:
             teacher-app/src/test/snapshots/images/*.png
             student-app/src/test/snapshots/images/*.png
 
+      - name: Publish screenshots to the "screenshots" branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p /tmp/shots
+          cp teacher-app/src/test/snapshots/images/*.png student-app/src/test/snapshots/images/*.png /tmp/shots/
+          cd /tmp/shots
+          git init -q -b screenshots
+          git -c user.name="CI" -c user.email="ci@users.noreply.github.com" add .
+          git -c user.name="CI" -c user.email="ci@users.noreply.github.com" commit -qm "Screenshots for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" screenshots
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
