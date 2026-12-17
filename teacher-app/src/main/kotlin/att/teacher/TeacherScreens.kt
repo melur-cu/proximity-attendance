@@ -97,7 +97,8 @@ data class CourseUi(
 )
 
 @Composable
-fun CourseScreen(ui: CourseUi, onBack: () -> Unit, onAttendance: () -> Unit, onRegister: () -> Unit, menu: List<MenuAction>) {
+fun CourseScreen(ui: CourseUi, onBack: () -> Unit, onAttendance: () -> Unit, onRegister: () -> Unit, menu: List<MenuAction>,
+                 onSession: (Long) -> Unit = {}) {
     AppScreen(
         title = ui.name,
         subtitle = ui.semester,
@@ -112,9 +113,32 @@ fun CourseScreen(ui: CourseUi, onBack: () -> Unit, onAttendance: () -> Unit, onR
             Hint("No students yet. Open \"Register phones\" in class, copy students from another register, or add them by hand from the menu.")
         }
         for (s in ui.students) item { RegisterRow(s.title, s.detail, s.mark) }
-        item { SectionTitle("Sessions") }
+        item { SectionTitle("Sessions", if (ui.sessions.isEmpty()) null else "Tap to see who came") }
         if (ui.sessions.isEmpty()) item { Hint("No sessions yet.") }
-        for (s in ui.sessions) item { RegisterRow(s.title, s.detail, trailing = s.trailing) }
+        for (s in ui.sessions) item { RegisterRow(s.title, s.detail, trailing = s.trailing ?: "View", onClick = { onSession(s.id) }) }
+    }
+}
+
+// ---- One past session ----
+
+data class SessionUi(
+    val course: String, val when_: String, val open: Boolean,
+    val present: Int, val late: Int, val absent: Int, val excused: Int, val notMarked: Int, val total: Int,
+    val students: List<Line>,
+)
+
+@Composable
+fun SessionScreen(ui: SessionUi, onBack: () -> Unit, onStudent: (Long) -> Unit, menu: List<MenuAction>) {
+    AppScreen(title = ui.course, subtitle = ui.when_, onBack = onBack, menu = menu) {
+        item {
+            val parts = listOf("${ui.late} late", "${ui.absent} absent") +
+                (if (ui.excused > 0) listOf("${ui.excused} on leave") else emptyList()) +
+                (if (ui.notMarked > 0) listOf("${ui.notMarked} not marked") else emptyList())
+            Tally(ui.present + ui.late, ui.total, "present", late = ui.late, detail = parts.joinToString(", "))
+        }
+        if (ui.open) item { Notice("This session is still open. Students not marked yet become absent when it ends.", Tone.INFO) }
+        item { SectionTitle("Register", "Tap to change a mark") }
+        for (s in ui.students) item { RegisterRow(s.title, s.detail, s.mark, s.trailing, onClick = { onStudent(s.id) }) }
     }
 }
 

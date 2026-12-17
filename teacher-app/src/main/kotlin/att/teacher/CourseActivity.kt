@@ -35,6 +35,10 @@ class CourseActivity : ComponentActivity() {
                 onAttendance = { open(AttendanceActivity::class.java) },
                 onRegister = { open(RegistrationActivity::class.java) },
                 menu = menu(u.archived),
+                onSession = { id ->
+                    startActivity(Intent(this, SessionActivity::class.java).putExtra(EXTRA_COURSE, courseId)
+                        .putExtra(SessionActivity.EXTRA_SESSION, id))
+                },
             )
         }
     }

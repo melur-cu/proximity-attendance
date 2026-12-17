@@ -47,6 +47,9 @@ data class PendingRegistration(
     val id: Long, val student: Student, val phoneModel: String, val heardRoom: Boolean, val phoneChange: Boolean,
 )
 
+/** One student's line in a past session; status is null when nothing was recorded yet. */
+data class SessionMark(val student: Student, val status: String?, val method: String?, val firstSeen: Long?, val reason: String?)
+
 data class SessionRow(val id: Long, val courseId: Long, val startedAt: Long, val endedAt: Long?, val present: Int, val late: Int, val absent: Int)
 
 /**
@@ -380,6 +383,35 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "attendance.db", null, 2) {
               (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id AND a.status = 'absent')
            FROM session s WHERE course_id = ? ORDER BY started_at DESC""", arrayOf(courseId.toString())
     ).use { c -> c.map { SessionRow(it.getLong(0), it.getLong(1), it.getLong(2), if (it.isNull(3)) null else it.getLong(3), it.getInt(4), it.getInt(5), it.getInt(6)) } }
+
+    fun session(id: Long): SessionRow? = readableDatabase.rawQuery(
+        """SELECT id, course_id, started_at, ended_at,
+              (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id AND a.status = 'present'),
+              (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id AND a.status = 'late'),
+              (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id AND a.status = 'absent')
+           FROM session s WHERE id = ?""", arrayOf(id.toString())
+    ).use { c -> c.map { SessionRow(it.getLong(0), it.getLong(1), it.getLong(2), if (it.isNull(3)) null else it.getLong(3), it.getInt(4), it.getInt(5), it.getInt(6)) }.firstOrNull() }
+
+    /**
+     * Everyone in one session: students with a record (including any removed from the course
+     * since), plus students still enrolled who have no record yet.
+     */
+    fun sessionMarks(sessionId: Long, courseId: Long): List<SessionMark> = readableDatabase.rawQuery(
+        """SELECT s.id, s.college_id, s.name, a.status, a.method, a.first_seen, a.reason
+             FROM attendance a JOIN student s ON s.id = a.student_id WHERE a.session_id = ?
+           UNION ALL
+           SELECT s.id, s.college_id, s.name, NULL, NULL, NULL, NULL
+             FROM enrollment e JOIN student s ON s.id = e.student_id
+            WHERE e.course_id = ? AND e.removed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = ? AND a.student_id = s.id)
+           ORDER BY 3""", arrayOf(sessionId.toString(), courseId.toString(), sessionId.toString())
+    ).use { c ->
+        c.map {
+            SessionMark(Student(it.getLong(0), it.getString(1), it.getString(2)),
+                if (it.isNull(3)) null else it.getString(3), if (it.isNull(4)) null else it.getString(4),
+                if (it.isNull(5)) null else it.getLong(5), if (it.isNull(6)) null else it.getString(6))
+        }
+    }
 
     /** Full attendance as CSV: one row per student, one column per session, then the percentage. */
     fun courseCsv(courseId: Long): String {

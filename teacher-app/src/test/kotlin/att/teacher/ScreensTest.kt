@@ -78,6 +78,25 @@ class ScreensTest {
         }
     }
 
+    @Test fun session() = paparazzi.snapshot {
+        Shot {
+            SessionScreen(
+                SessionUi("Physics 101, section A", "Wed 13 Jan, 09:30 to 10:25", false,
+                    present = 4, late = 1, absent = 2, excused = 1, notMarked = 0, total = 8,
+                    students = names.mapIndexed { i, (n, id) ->
+                        when (i) {
+                            2 -> Line(i.toLong(), n, "$id. Checked in 09:41", Mark.LATE)
+                            3, 7 -> Line(i.toLong(), n, "$id. Not detected", Mark.ABSENT)
+                            5 -> Line(i.toLong(), n, "$id. Leave: medical", Mark.EXCUSED)
+                            6 -> Line(i.toLong(), n, "$id. Marked by hand: no smartphone", Mark.PRESENT)
+                            else -> Line(i.toLong(), n, "$id. Checked in 09:3$i", Mark.PRESENT)
+                        }
+                    }),
+                {}, {}, listOf(MenuAction("Share this session (CSV)") {}),
+            )
+        }
+    }
+
     @Test fun registration() = paparazzi.snapshot {
         Shot {
             RegistrationScreen(

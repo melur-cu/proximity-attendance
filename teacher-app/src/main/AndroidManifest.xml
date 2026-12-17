@@ -24,6 +24,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".CourseActivity" android:exported="false" android:label="Course register" />
+        <activity android:name=".SessionActivity" android:exported="false" android:label="Session" />
         <activity android:name=".RegistrationActivity" android:exported="false" android:label="Register phones" />
         <activity android:name=".AttendanceActivity" android:exported="false" android:label="Attendance" />
         <activity android:name=".LeaveReviewActivity" android:exported="false" android:label="Leave requests" />
