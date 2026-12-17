@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -120,7 +122,7 @@ fun AppScreen(
                 Surface(color = MaterialTheme.colorScheme.background) {
                     // Keep the main action above the phone's own back/home buttons or gesture bar.
                     Column(Modifier.fillMaxWidth()
-                        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = 20.dp, vertical = 12.dp)) {
                         HorizontalDivider(color = LocalMarks.current.rule, modifier = Modifier.padding(bottom = 12.dp))
                         bottom()
