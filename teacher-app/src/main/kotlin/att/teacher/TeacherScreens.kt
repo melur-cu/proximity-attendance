@@ -108,14 +108,14 @@ fun CourseScreen(ui: CourseUi, onBack: () -> Unit, onAttendance: () -> Unit, onR
     ) {
         if (ui.archived) item { Notice("This semester is archived. The register is read-only.", Tone.INFO) }
         else item { SideAction("Register phones", onClick = onRegister) }
+        item { SectionTitle("Sessions", if (ui.sessions.isEmpty()) null else "Tap to see who came") }
+        if (ui.sessions.isEmpty()) item { Hint("No sessions yet.") }
+        for (s in ui.sessions) item { RegisterRow(s.title, s.detail, trailing = s.trailing ?: "View", onClick = { onSession(s.id) }) }
         item { SectionTitle("Students", "${ui.students.size}, ${ui.phonesOk} with a phone") }
         if (ui.students.isEmpty()) item {
             Hint("No students yet. Open \"Register phones\" in class, copy students from another register, or add them by hand from the menu.")
         }
         for (s in ui.students) item { RegisterRow(s.title, s.detail, s.mark) }
-        item { SectionTitle("Sessions", if (ui.sessions.isEmpty()) null else "Tap to see who came") }
-        if (ui.sessions.isEmpty()) item { Hint("No sessions yet.") }
-        for (s in ui.sessions) item { RegisterRow(s.title, s.detail, trailing = s.trailing ?: "View", onClick = { onSession(s.id) }) }
     }
 }
 
